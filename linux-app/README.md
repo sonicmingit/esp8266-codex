@@ -207,6 +207,8 @@ Claude 插槽为 111×120，Codex 插槽为 120×120；GIF 最多 8 帧，与当
 | GET | `/` | 中文控制台 |
 | GET | `/healthz` | 服务进程健康检查 |
 | GET | `/status` | 现有 ESP8266 固件兼容数据 |
+| GET | `/api/usage/gemini` | Gemini CLI 当日 UTC 用量，按模型统计 API 响应数和 token |
+| GET | `/api/usage/antigravity` | Antigravity 套餐及各额度窗口的剩余量和重置时间 |
 | GET | `/api/usage` | 额度、窗口、更新时间、过期状态、错误 |
 | POST | `/api/usage/refresh` | 在节流允许时手动刷新 |
 | GET | `/api/codex/login` | 查看网页设备登录状态与控制台输出 |
@@ -245,3 +247,47 @@ node --check wwwroot/app.js
 构建、接口与浏览器可在 Windows 验证，因为服务没有 Windows 桌面依赖。Docker 镜像与 systemd 部署仍需在目标 Linux 主机上验证；ImageSharp 的许可证沿用项目现有第三方依赖，分发/商业使用请检查其条款及仓库 NOTICE。
 
 参考：[Codex 认证](https://learn.chatgpt.com/docs/auth)、[Codex App Server 账户接口](https://learn.chatgpt.com/docs/app-server#account-endpoints)、[凭据维护与并发续期](https://learn.chatgpt.com/docs/auth/ci-cd-auth#operational-rules-that-matter)、[Docker 目录挂载](https://docs.docker.com/engine/storage/bind-mounts/)。
+
+## Gemini CLI 用量
+
+在运行 Gemini CLI 的机器上，把以下配置合并到 `~/.gemini/settings.json`。请将日志路径换成 CLI 有权写入的绝对路径。
+
+```json
+{
+  "telemetry": {
+    "enabled": true,
+    "target": "local",
+    "outfile": "/absolute/path/gemini-telemetry.log",
+    "logPrompts": false,
+    "traces": false
+  }
+}
+```
+
+- 直接运行 Bridge 时，将 `AICLOCK_GEMINI_TELEMETRY_FILE` 设为该日志的绝对路径。使用 Compose 时，把日志放在宿主机的 `AICLOCK_DATA_PATH` 下，并在 Compose 的 `.env` 中设置 `AICLOCK_GEMINI_TELEMETRY_FILE=/data/gemini-telemetry.log`。若 CLI 在另一台机器上，需先把日志同步到服务端。
+- 通过 `GET /api/usage/gemini` 查询。统计窗口为 UTC 当天，以实际记录的 API 响应为准。大于 32 MiB 的文件需轮换，且轮换移走的记录不会计入。接口仅返回汇总数据，请按现有 Bridge 的局域网访问范围部署。
+- 数据来自 CLI 遥测，包含按模型汇总的响应数和 token。Google 账号的剩余额度与重置时间不在遥测中。
+
+[Gemini CLI 官方遥测文档](https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/telemetry.md)
+
+## Antigravity CLI 套餐额度
+
+在已登录的 Antigravity CLI 主机上，用 Python 3 运行仓库自带的导出脚本。将下面的配置合并到 `~/.gemini/antigravity-cli/settings.json`，并替换脚本和快照的绝对路径。快照的父目录需提前创建。
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "python3 /path/to/export-antigravity-quota.py /path/to/data/antigravity-quota.json",
+    "stack_with_default": true
+  }
+}
+```
+
+打开 `agy`，可用 `/usage` 查看并刷新额度。状态栏收到额度数据后，脚本会更新快照，仅导出套餐和额度窗口。
+
+- 直接运行 Bridge 时，将 `AICLOCK_ANTIGRAVITY_QUOTA_FILE` 指向快照，并确保服务用户可读。Compose 部署时，把快照放在宿主机的 `AICLOCK_DATA_PATH` 下，在 `.env` 中设置 `AICLOCK_ANTIGRAVITY_QUOTA_FILE=/data/antigravity-quota.json`。如果 CLI 和 Bridge 分属两台机器，同步这份 JSON 即可。
+- 查询 `GET /api/usage/antigravity`。接口返回套餐档位、采集时间，以及以 Google 原始额度 ID 为键的各窗口余量与重置时间。只有 Google 提供剩余比例时才计算已用百分比。
+- CLI 停止后仍可读取最后一次快照。以 `capturedAt` 判断数据新鲜度。重置时间已过时，等待 CLI 刷新后才能确认新额度。
+
+[Antigravity CLI 官方状态栏文档](https://antigravity.google/docs/cli/statusline/)

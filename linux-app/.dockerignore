@@ -7,6 +7,8 @@
 !CodexRpc.cs
 !CodexLoginService.cs
 !QuotaService.cs
+!GeminiUsage.cs
+!AntigravityQuota.cs
 !MessageScheduleService.cs
 !DeviceService.cs
 !DeviceScheduleService.cs

@@ -47,6 +47,8 @@ app.UseDefaultFiles(); app.UseStaticFiles();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok", version = "0.1.0" }));
 app.MapGet("/status", (QuotaService quota) => quota.FirmwareStatus());
 app.MapGet("/api/usage", (QuotaService quota) => quota.Snapshot());
+app.MapGet("/api/usage/gemini", GeminiUsage.Read);
+app.MapGet("/api/usage/antigravity", AntigravityQuota.Read);
 app.MapPost("/api/usage/refresh", async (QuotaService quota, CancellationToken ct) => { await quota.Refresh(true, ct); return quota.Snapshot(); });
 app.MapGet("/api/codex/login", (CodexLoginService login) => login.Snapshot());
 app.MapPost("/api/codex/login/start", (CodexLoginService login, CancellationToken ct) => login.Start(settings.Current, ct));
