@@ -4,10 +4,36 @@ const state = { usage: null, antigravity: null, antigravityAuth: null, settings:
 const escapeHtml = value => { const node = document.createElement('span'); node.textContent = String(value ?? ''); return node.innerHTML; };
 let toastTimer, previewSequence = 0, petSearchSequence = 0, polling = false, antigravityPolling = false, loginRefreshedAt = sessionStorage.getItem('codex-login-refreshed-at'), codexLoginCode = '', activeSourceTab = 'codex', agAuthTab = 'oauth', agSwitchingAccount = false, agPendingAuthUrl = '';
 let messageFormLoaded = false, messagePolling = false, messageSending = false, messagesState = null;
+let authLocked = false, appBooted = false, pollTimersStarted = false;
+function showAuthGate(message = '') {
+  authLocked = true;
+  $('app-shell').hidden = true;
+  $('auth-gate').hidden = false;
+  $('auth-logout').hidden = true;
+  const errorNode = $('auth-error');
+  errorNode.textContent = message;
+  errorNode.hidden = !message;
+  $('auth-password').value = '';
+  $('auth-password').focus();
+}
+function hideAuthGate(showLogout) {
+  authLocked = false;
+  $('auth-gate').hidden = true;
+  $('app-shell').hidden = false;
+  $('auth-logout').hidden = !showLogout;
+  $('auth-error').hidden = true;
+}
 function toast(message, error = false) { clearTimeout(toastTimer); $('toast').textContent = message; $('toast').className = `toast${error ? ' error' : ''}`; $('toast').hidden = false; toastTimer = setTimeout(() => $('toast').hidden = true, error ? 9000 : 5000); }
 async function api(path, body) {
   const response = await fetch(path, { cache: 'no-store', ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
-  const data = await response.json(); if (!response.ok) throw new Error(data.error || data.detail || `请求失败（${response.status}）`); return data;
+  let data = {};
+  try { data = await response.json(); } catch { data = {}; }
+  if (response.status === 401 && !path.startsWith('/api/auth')) {
+    showAuthGate(data.error || '登录状态已失效，请重新输入密码。');
+    throw new Error(data.error || '请先登录控制台。');
+  }
+  if (!response.ok) throw new Error(data.error || data.detail || `请求失败（${response.status}）`);
+  return data;
 }
 async function action(button, task, success) {
   if (button.disabled) return; const label = button.textContent; button.disabled = true; button.textContent = '处理中…';
@@ -271,7 +297,7 @@ function renderAntigravity() {
   renderQuotaModules();
 }
 async function loadAntigravity(force = false) {
-  if (antigravityPolling) return;
+  if (authLocked || antigravityPolling) return;
   antigravityPolling = true;
   try {
     const useForce = force && state.settings?.antigravityMode === 'oauth';
@@ -280,6 +306,10 @@ async function loadAntigravity(force = false) {
       : { cache: 'no-store' });
     let data = null;
     try { data = await response.json(); } catch { data = null; }
+    if (response.status === 401) {
+      showAuthGate(data?.error || '登录状态已失效，请重新输入密码。');
+      return;
+    }
     if (response.ok && data) {
       state.antigravity = { status: 'ok', data, error: '' };
     } else if (response.status === 404 && (data?.disabled || state.settings?.antigravityEnabled === false)) {
@@ -307,7 +337,7 @@ async function loadAntigravity(force = false) {
   }
 }
 async function loadUsage() {
-  if (polling) return; polling = true;
+  if (authLocked || polling) return; polling = true;
   try { state.usage = await api('/api/usage'); renderUsage(); $('connection').textContent = '服务已连接'; $('connection').className = 'connection online'; }
   catch (error) { $('connection').textContent = '服务连接中断'; $('connection').className = 'connection error'; if (state.usage) { Object.values(state.usage).forEach(data => data.stale = true); renderUsage(); } }
   finally { polling = false; }
@@ -419,7 +449,7 @@ function renderDeviceControls() {
   if (!device) return;
   const info = state.deviceInfos[device.id];
   $('reset-time-format').value = info?.reset_time_format === 'datetime' ? 'datetime' : 'countdown';
-  $('display-mode').value = ['auto', 'codex', 'claude', 'dual'].includes(info?.mode) ? info.mode : 'auto';
+  $('display-mode').value = ['auto', 'codex', 'claude', 'dual', 'summary'].includes(info?.mode) ? info.mode : 'auto';
   $('brightness').value = info?.brightness ?? device.dayBrightness ?? 100;
   $('page-schedule-enabled').checked = Boolean(device.pageScheduleEnabled);
   $('page-mode').value = device.pageMode ?? 'auto';
@@ -830,7 +860,7 @@ function renderMessages(data) {
   }).join('') : '<div class="empty-state"><strong>还没有发送记录。</strong><p class="subtle">保存模型与消息后，可立即发送验证回复；也可开启每日定时发送。</p></div>';
 }
 async function loadMessages() {
-  if (messagePolling) return; messagePolling = true;
+  if (authLocked || messagePolling) return; messagePolling = true;
   try { renderMessages(await api('/api/messages')); }
   catch (error) { $('message-plan-status').textContent = '消息服务连接中断'; }
   finally { messagePolling = false; }
@@ -857,7 +887,53 @@ $('message-send').onclick = () => action($('message-send'), async () => {
     toast('消息已完成，回复与发送后的窗口显示在最近结果。');
   } finally { messageSending = false; await loadMessages(); await loadUsage(); }
 }).finally(() => { if (messagesState) $('message-send').disabled = messagesState.running || !messagesState.canSend || !messagesState.schedule.model; });
-Promise.all([loadSettings(), loadUsage(), loadAntigravity(), loadMessages()]).catch(error => toast(error.message, true));
-setInterval(loadUsage, 5000);
-setInterval(loadAntigravity, 5000);
-setInterval(loadMessages, 5000);
+function bootApp() {
+  appBooted = true;
+  Promise.all([loadSettings(), loadUsage(), loadAntigravity(), loadMessages()]).catch(error => {
+    if (!authLocked) toast(error.message, true);
+  });
+  if (!pollTimersStarted) {
+    pollTimersStarted = true;
+    setInterval(loadUsage, 5000);
+    setInterval(loadAntigravity, 5000);
+    setInterval(loadMessages, 5000);
+  }
+}
+$('auth-form').onsubmit = async event => {
+  event.preventDefault();
+  const button = $('auth-submit');
+  const errorNode = $('auth-error');
+  errorNode.hidden = true;
+  button.disabled = true;
+  button.textContent = '验证中…';
+  try {
+    await api('/api/auth/login', { password: $('auth-password').value });
+    hideAuthGate(true);
+    bootApp();
+  } catch (error) {
+    errorNode.textContent = error.message;
+    errorNode.hidden = false;
+    $('auth-password').select();
+  } finally {
+    button.disabled = false;
+    button.textContent = '登录控制台';
+  }
+};
+$('auth-logout').onclick = () => action($('auth-logout'), async () => {
+  await api('/api/auth/logout', {});
+  showAuthGate('已退出登录，请重新输入密码。');
+});
+(async () => {
+  try {
+    const status = await api('/api/auth/status');
+    if (status.enabled && !status.authenticated) {
+      showAuthGate('');
+      return;
+    }
+    hideAuthGate(Boolean(status.enabled));
+    bootApp();
+  } catch (error) {
+    hideAuthGate(false);
+    if (!appBooted) bootApp();
+  }
+})();

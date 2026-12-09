@@ -37,6 +37,101 @@ public static class AntigravityQuota
         return await ReadSnapshotFile(path, ct);
     }
 
+    public static async Task<Snapshot?> TryReadSnapshot(SettingsStore settings, CancellationToken ct)
+    {
+        var config = settings.Current;
+        if (!config.AntigravityEnabled) return null;
+        var envPath = settings.EnvironmentAntigravityQuotaFile;
+        string path;
+        if (envPath is not null) path = envPath;
+        else
+        {
+            if (string.IsNullOrWhiteSpace(config.AntigravityQuotaFile)) return null;
+            try { path = SettingsStore.ResolveAntigravityQuotaPath(settings.DataDirectory, config.AntigravityQuotaFile); }
+            catch (BridgeException) { return null; }
+            if (!IsSymlinkSafeWithinDataDir(settings.DataDirectory, path)) return null;
+        }
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (file.Length is < 1 or > 64 * 1024) return null;
+            var bytes = new byte[(int)file.Length];
+            await file.ReadExactlyAsync(bytes, ct);
+            var snapshot = JsonSerializer.Deserialize<Snapshot>(bytes, Json);
+            if (snapshot is null || snapshot.CapturedAt == default || snapshot.Quotas is not { Count: > 0 } ||
+                snapshot.Quotas.Values.Any(q => q is null
+                    || (q.RemainingFraction is double f && (!double.IsFinite(f) || f is < 0 or > 1))
+                    || (q.RemainingAmount is double a && (!double.IsFinite(a) || a < 0))))
+                return null;
+            return snapshot;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    public static object ToFirmwarePayload(bool enabled, Snapshot? snapshot, TimeProvider clock)
+    {
+        if (!enabled || snapshot is null || snapshot.Quotas is not { Count: > 0 })
+        {
+            return new
+            {
+                enabled,
+                status = "offline",
+                primary_pct = (double?)null,
+                primary_window_min = (int?)null,
+                primary_reset_min = (int?)null,
+                primary_reset_at = (long?)null,
+                weekly_pct = (double?)null,
+                weekly_window_min = (int?)null,
+                weekly_reset_min = (int?)null,
+                weekly_reset_at = (long?)null,
+                plan_tier = snapshot?.PlanTier,
+                needs_input = false
+            };
+        }
+
+        var now = clock.GetUtcNow();
+        var nowSec = now.ToUnixTimeSeconds();
+        var active = snapshot.Quotas
+            .Where(kv => kv.Value is not null && !kv.Value.Disabled && kv.Value.UsedPercent is not null)
+            .Select(kv =>
+            {
+                var used = Math.Clamp(kv.Value.UsedPercent!.Value, 0, 100);
+                var resetAt = kv.Value.ResetAt is { } dt && dt.ToUnixTimeSeconds() > 86400 ? dt.ToUnixTimeSeconds() : (long?)null;
+                var resetMin = resetAt is { } at ? (int?)Math.Max(0, (at - nowSec) / 60) : null;
+                var id = kv.Key.ToLowerInvariant();
+                var isShort = id.Contains("5h") || id.Contains("five_hour") || id.Contains("short")
+                    || (resetMin is { } m && m > 0 && m <= 12 * 60);
+                return (Id: kv.Key, Used: used, ResetAt: resetAt, ResetMin: resetMin, IsShort: isShort);
+            })
+            .ToList();
+
+        var shortBuckets = active.Where(b => b.IsShort).OrderByDescending(b => b.Used).ToList();
+        var longBuckets = active.Where(b => !b.IsShort).OrderByDescending(b => b.Used).ToList();
+        var primary = shortBuckets.Count > 0 ? shortBuckets[0] : default;
+        var weekly = longBuckets.Count > 0 ? longBuckets[0] : default;
+        var hasPrimary = shortBuckets.Count > 0;
+        var hasWeekly = longBuckets.Count > 0;
+
+        return new
+        {
+            enabled = true,
+            status = active.Count > 0 ? "idle" : "offline",
+            primary_pct = hasPrimary ? (double?)primary.Used : null,
+            primary_window_min = hasPrimary ? (int?)300 : null,
+            primary_reset_min = hasPrimary ? primary.ResetMin : null,
+            primary_reset_at = hasPrimary ? primary.ResetAt : null,
+            weekly_pct = hasWeekly ? (double?)weekly.Used : null,
+            weekly_window_min = hasWeekly ? (int?)10080 : null,
+            weekly_reset_min = hasWeekly ? weekly.ResetMin : null,
+            weekly_reset_at = hasWeekly ? weekly.ResetAt : null,
+            plan_tier = snapshot.PlanTier,
+            needs_input = false
+        };
+    }
+
     internal static async Task<IResult> ReadSnapshotFile(string path, CancellationToken ct)
     {
         try

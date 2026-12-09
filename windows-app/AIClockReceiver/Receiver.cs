@@ -179,21 +179,23 @@ namespace AIClockReceiver
 
         private void ApplyLayout()
         {
-            bool dual = prefs.Dual && !prefs.Compact;
-            Window.Width = prefs.Compact ? 364 : dual ? 422 : 358;
+            bool summary = prefs.Summary && !prefs.Compact;
+            bool dual = prefs.Dual && !prefs.Compact && !summary;
+            Window.Width = prefs.Compact ? 364 : dual ? 422 : summary ? 396 : 358;
             Window.Tag = dual;
             var full = prefs.Compact ? Visibility.Collapsed : Visibility.Visible;
             Find<DockPanel>("TitleBar").Visibility = full;
             Find<DockPanel>("FooterBar").Visibility = full;
             Find<Border>("FooterRule").Visibility = full;
             Find<Grid>("Strip").Visibility = prefs.Compact ? Visibility.Visible : Visibility.Collapsed;
-            Find<Border>("TopRule").Visibility = dual ? Visibility.Visible : Visibility.Collapsed;
-            ColorToken("Paper", prefs.Compact ? "#202D37" : dual ? "#FAF7F2" : "#171816");
+            Find<Border>("TopRule").Visibility = dual || summary ? Visibility.Visible : Visibility.Collapsed;
+            ColorToken("Paper", prefs.Compact ? "#202D37" : dual ? "#FAF7F2" : summary ? "#000000" : "#171816");
             ColorToken("Ink", dual ? "#252320" : "#F8F6F2");
-            ColorToken("Quiet", dual ? "#605B55" : "#C2BAB3");
-            ColorToken("Line", dual ? "#DBD6CF" : "#494440");
-            ColorToken("Claude", dual ? "#A64319" : "#F58A61");
-            ColorToken("Codex", dual ? "#44449C" : "#A1A8FF");
+            ColorToken("Quiet", dual ? "#605B55" : summary ? "#B5AEA5" : "#C2BAB3");
+            ColorToken("Line", dual ? "#DBD6CF" : summary ? "#292829" : "#494440");
+            ColorToken("Claude", dual ? "#A64319" : summary ? "#DE7552" : "#F58A61");
+            ColorToken("Codex", dual ? "#44449C" : summary ? "#8B94FF" : "#A1A8FF");
+            ColorToken("Gemini", dual ? "#1E6F5C" : "#4FC3A1");
             ColorToken("ResetInk", dual ? "#605B55" : "#F58A61");
             Find<ContentControl>("LeftColumn").Resources["Meter"] = Window.Resources["Claude"];
             Find<ContentControl>("RightColumn").Resources["Meter"] = Window.Resources["Codex"];
@@ -234,15 +236,15 @@ namespace AIClockReceiver
                 next.CodexPet = picker.Slug; nextCodex = picker.Animation; xlabel.Text = next.CodexPet ?? "内置黄色宠物";
             };
             address.Text = prefs.Address ?? "";
-            view.SelectedIndex = prefs.Compact ? 2 : prefs.Dual ? 1 : 0;
+            view.SelectedIndex = prefs.Compact ? 2 : prefs.Summary ? 3 : prefs.Dual ? 1 : 0;
             source.SelectedIndex = prefs.Source;
             amount.SelectedIndex = prefs.Remaining ? 1 : 0;
-            source.IsEnabled = view.SelectedIndex != 1;
-            view.SelectionChanged += delegate { source.IsEnabled = view.SelectedIndex != 1; };
+            source.IsEnabled = view.SelectedIndex != 1 && view.SelectedIndex != 3;
+            view.SelectionChanged += delegate { source.IsEnabled = view.SelectedIndex != 1 && view.SelectedIndex != 3; };
             ((Button)dialog.FindName("Save")).Click += async delegate {
                 next.Address = address.Text.Trim();
                 next.Compact = view.SelectedIndex == 2;
-                if (!next.Compact) next.Dual = view.SelectedIndex == 1;
+                if (!next.Compact) { next.Dual = view.SelectedIndex == 1; next.Summary = view.SelectedIndex == 3; }
                 next.Source = source.SelectedIndex;
                 next.Remaining = amount.SelectedIndex == 1;
                 bool changed;
@@ -300,6 +302,7 @@ namespace AIClockReceiver
             var a = snapshot.Claude; var b = snapshot.Codex;
             if (prefs.Source == 1) return a;
             if (prefs.Source == 2) return b;
+            if (prefs.Source == 3 && snapshot.Antigravity != null) return snapshot.Antigravity;
             if (!b.Present || (a.Waiting && !b.Waiting)) return a;
             if (!a.Present || (b.Waiting && !a.Waiting)) return b;
             if ((a.State == "working") != (b.State == "working")) return a.State == "working" ? a : b;
@@ -315,7 +318,8 @@ namespace AIClockReceiver
             double phase = SystemParameters.ClientAreaAnimation ? motion.Elapsed.TotalSeconds : 0;
             snapshot.Claude.Tick(stale, age, phase, claude, prefs.Remaining);
             snapshot.Codex.Tick(stale, age, phase, codex, prefs.Remaining);
-            if (!prefs.Dual || prefs.Compact)
+            if (snapshot.Antigravity != null) snapshot.Antigravity.Tick(stale, age, phase, codex, prefs.Remaining);
+            if ((!prefs.Dual && !prefs.Summary) || prefs.Compact)
             {
                 var next = Active();
                 if (next != selected)
@@ -337,13 +341,16 @@ namespace AIClockReceiver
         private void Draw()
         {
             bool hasData = snapshot != null;
-            Find<Grid>("Single").Visibility = hasData && !prefs.Dual && !prefs.Compact ? Visibility.Visible : Visibility.Collapsed;
-            Find<Grid>("Dual").Visibility = hasData && prefs.Dual && !prefs.Compact ? Visibility.Visible : Visibility.Collapsed;
+            bool summary = prefs.Summary && !prefs.Compact;
+            bool dual = prefs.Dual && !prefs.Compact && !summary;
+            Find<Grid>("Single").Visibility = hasData && !dual && !summary && !prefs.Compact ? Visibility.Visible : Visibility.Collapsed;
+            Find<Grid>("Dual").Visibility = hasData && dual ? Visibility.Visible : Visibility.Collapsed;
+            Find<StackPanel>("Summary").Visibility = hasData && summary ? Visibility.Visible : Visibility.Collapsed;
             Find<StackPanel>("Empty").Visibility = hasData || prefs.Compact ? Visibility.Collapsed : Visibility.Visible;
-            Find<TextBlock>("Activity").Visibility = hasData && !prefs.Dual ? Visibility.Visible : Visibility.Collapsed;
-            if (!hasData || (prefs.Dual && !prefs.Compact))
+            Find<TextBlock>("Activity").Visibility = hasData && !dual && !summary ? Visibility.Visible : Visibility.Collapsed;
+            if (!hasData || dual || summary)
             {
-                Find<TextBlock>("Heading").Text = "AI 额度";
+                Find<TextBlock>("Heading").Text = summary ? "已启用总览" : "AI 额度";
                 Find<TextBlock>("Heading").SetResourceReference(TextBlock.ForegroundProperty, "Ink");
                 selected = null;
             }
@@ -354,6 +361,17 @@ namespace AIClockReceiver
             }
             Find<ContentControl>("LeftColumn").Content = hasData ? snapshot.Claude : null;
             Find<ContentControl>("RightColumn").Content = hasData ? snapshot.Codex : null;
+            if (hasData && summary)
+            {
+                var enabled = snapshot.EnabledProviders();
+                Find<ItemsControl>("SummaryList").ItemsSource = enabled;
+                Find<TextBlock>("SummaryEmpty").Visibility = enabled.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
+            else
+            {
+                Find<ItemsControl>("SummaryList").ItemsSource = null;
+                Find<TextBlock>("SummaryEmpty").Visibility = Visibility.Collapsed;
+            }
             string address = prefs.Address;
             var footer = Find<TextBlock>("Footer");
             footer.Text = String.IsNullOrEmpty(address) ? "尚未配置桥接" :

@@ -88,7 +88,8 @@ enum DisplayMode {
   MODE_NET,
   MODE_MUSIC,
   MODE_STOCK,
-  MODE_DUAL
+  MODE_DUAL,
+  MODE_SUMMARY
 };
 DisplayMode displayMode = MODE_AUTO;
 bool resetTimeDateTime = false;
@@ -139,6 +140,7 @@ const char *displayModeName(DisplayMode m) {
   if (m == MODE_MUSIC) return "music";
   if (m == MODE_STOCK) return "stock";
   if (m == MODE_DUAL) return "dual";
+  if (m == MODE_SUMMARY) return "summary";
   return "auto";
 }
 
@@ -151,6 +153,7 @@ bool setDisplayModeByName(String mode) {
   else if (mode == "music") displayMode = MODE_MUSIC;
   else if (mode == "stock") displayMode = MODE_STOCK;
   else if (mode == "dual") displayMode = MODE_DUAL;
+  else if (mode == "summary") displayMode = MODE_SUMMARY;
   else return false;
   return true;
 }
@@ -257,6 +260,7 @@ struct ClaudeStatus {
   float sevenDayPct = -1;
   int sevenDayResetMin = -1; // minutes until the 7-day window resets
   time_t sevenDayResetAt = 0;
+  bool enabled = false;
   bool needsInput = false; // waiting on a permission/approval prompt
 };
 
@@ -270,11 +274,26 @@ struct CodexStatus {
   float weeklyPct = -1;
   int weeklyResetMin = -1;
   time_t weeklyResetAt = 0;
+  bool enabled = false;
+  bool needsInput = false;
+};
+
+struct AntigravityStatus {
+  String status = "offline";
+  float primaryPct = -1;
+  int primaryResetMin = -1;
+  time_t primaryResetAt = 0;
+  int primaryWindowMin = 300;
+  float weeklyPct = -1;
+  int weeklyResetMin = -1;
+  time_t weeklyResetAt = 0;
+  bool enabled = false;
   bool needsInput = false;
 };
 
 ClaudeStatus claudeStatus;
 CodexStatus codexStatus;
+AntigravityStatus antigravityStatus;
 
 unsigned long lastPollMs = 0;
 unsigned long lastSuccessMs = 0;
@@ -1009,6 +1028,7 @@ const uint16_t C_GREY = 0xB574;   // #b5aea5
 const uint16_t C_TRACK = 0x2945;  // #292829 bar track + divider
 const uint16_t C_ORANGE = 0xDBAA; // #de7552 Claude
 const uint16_t C_BLUE = 0x6BBF;   // #6b74f8 Codex
+const uint16_t C_TEAL = 0x4E14;   // #4fc3a1 Gemini (Antigravity)
 const uint16_t C_GREEN = 0x7C6B;  // #7b8e5a "working" dot
 const uint16_t C_CARD = 0x18E3;   // #181c18 card fill
 
@@ -1177,6 +1197,244 @@ void drawDualQuota(bool force) {
   drawBar(CARD3_Y, xw < 0 ? 0 : xw, C_BLUE);
 }
 
+// ---------- enabled summary quota page (MODE_SUMMARY) ----------
+// Minimal pure-black typographic ledger (Option 2): shows only enabled
+// providers (1..3) with no duplicate windows.
+struct SummaryItem {
+  const char *name;
+  uint16_t color;
+  bool hasShort;
+  float shortPct;
+  String shortReset;
+  bool hasWeek;
+  float weekPct;
+  String weekReset;
+};
+
+String lastSummarySig = "";
+
+String compactResetText(int minutes, time_t at) {
+  if (resetTimeDateTime) return resetDateText(minutes, "%m/%d %H:%M", at);
+  if (minutes < 0) return "-";
+  if (minutes < 60) return String(minutes) + "m";
+  if (minutes < 1440) {
+    char b[16];
+    snprintf(b, sizeof(b), "%dh%02dm", minutes / 60, minutes % 60);
+    return String(b);
+  }
+  char b[16];
+  snprintf(b, sizeof(b), "%dd%02dh", minutes / 1440, (minutes % 1440) / 60);
+  return String(b);
+}
+
+void drawThinBar(int x, int y, int w, int h, float pct, uint16_t color) {
+  tft.fillRect(x, y, w, h, C_TRACK);
+  if (pct <= 0) return;
+  if (pct > 100) pct = 100;
+  int fw = (int)(w * pct / 100.0f + 0.5f);
+  if (fw < 2) fw = 2;
+  tft.fillRect(x, y, fw, h, color);
+}
+
+int collectSummaryItems(SummaryItem out[3]) {
+  int n = 0;
+  if (codexStatus.enabled) {
+    bool has5h = hasShortQuotaWindow(codexStatus.primaryPct, codexStatus.primaryWindowMin);
+    float wkPct = codexStatus.weeklyPct >= 0 ? codexStatus.weeklyPct
+                  : (codexStatus.primaryWindowMin >= 1440 ? codexStatus.primaryPct : -1.0f);
+    int wkMin = codexStatus.weeklyPct >= 0 ? codexStatus.weeklyResetMin
+                : (codexStatus.primaryWindowMin >= 1440 ? codexStatus.primaryResetMin : -1);
+    time_t wkAt = codexStatus.weeklyPct >= 0 ? codexStatus.weeklyResetAt
+                  : (codexStatus.primaryWindowMin >= 1440 ? codexStatus.primaryResetAt : 0);
+    out[n++] = {"Codex", C_BLUE, has5h, codexStatus.primaryPct,
+                compactResetText(codexStatus.primaryResetMin, codexStatus.primaryResetAt),
+                wkPct >= 0, wkPct, compactResetText(wkMin, wkAt)};
+  }
+  if (claudeStatus.enabled) {
+    out[n++] = {"Claude", C_ORANGE, claudeStatus.fiveHourPct >= 0, claudeStatus.fiveHourPct,
+                compactResetText(claudeStatus.fiveHourResetMin, claudeStatus.fiveHourResetAt),
+                claudeStatus.sevenDayPct >= 0, claudeStatus.sevenDayPct,
+                compactResetText(claudeStatus.sevenDayResetMin, claudeStatus.sevenDayResetAt)};
+  }
+  if (antigravityStatus.enabled) {
+    bool has5h = hasShortQuotaWindow(antigravityStatus.primaryPct, antigravityStatus.primaryWindowMin);
+    float wkPct = antigravityStatus.weeklyPct >= 0 ? antigravityStatus.weeklyPct
+                  : (antigravityStatus.primaryWindowMin >= 1440 ? antigravityStatus.primaryPct : -1.0f);
+    int wkMin = antigravityStatus.weeklyPct >= 0 ? antigravityStatus.weeklyResetMin
+                : (antigravityStatus.primaryWindowMin >= 1440 ? antigravityStatus.primaryResetMin : -1);
+    time_t wkAt = antigravityStatus.weeklyPct >= 0 ? antigravityStatus.weeklyResetAt
+                  : (antigravityStatus.primaryWindowMin >= 1440 ? antigravityStatus.primaryResetAt : 0);
+    out[n++] = {"Gemini", C_TEAL, has5h, antigravityStatus.primaryPct,
+                compactResetText(antigravityStatus.primaryResetMin, antigravityStatus.primaryResetAt),
+                wkPct >= 0, wkPct, compactResetText(wkMin, wkAt)};
+  }
+  return n;
+}
+
+void drawSummaryQuota(bool force) {
+  SummaryItem items[3];
+  int count = collectSummaryItems(items);
+  String sig = String(count) + "|" + (bridgeStale() ? "S" : "O") + "|";
+  for (int i = 0; i < count; i++) {
+    sig += items[i].name;
+    sig += items[i].hasShort ? pctText(items[i].shortPct) + items[i].shortReset : "-";
+    sig += items[i].hasWeek ? pctText(items[i].weekPct) + items[i].weekReset : "-";
+    sig += ";";
+  }
+  if (!force && sig == lastSummarySig) return;
+  lastSummarySig = sig;
+
+  tft.fillScreen(TFT_BLACK);
+  tft.fillCircle(14, 13, 4, bridgeStale() ? TFT_RED : C_GREEN);
+  tft.loadFont(Inter13);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(C_GREY, TFT_BLACK);
+  tft.drawString("SUMMARY", 24, 6);
+
+  if (count == 0) {
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(C_GREY, TFT_BLACK);
+    tft.drawString("No enabled quota", 120, 112);
+    tft.drawString("Enable in Web UI", 120, 134);
+    tft.unloadFont();
+    return;
+  }
+
+  if (count == 1) {
+    const SummaryItem &it = items[0];
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(it.color, TFT_BLACK);
+    tft.drawString(it.name, 12, 28);
+    if (it.hasShort && it.hasWeek) {
+      tft.setTextColor(C_GREY, TFT_BLACK);
+      tft.drawString("5H", 12, 48);
+      tft.setTextColor(it.color, TFT_BLACK);
+      tft.drawString(it.shortReset, 12, 100);
+      drawThinBar(12, 120, 216, 4, it.shortPct, it.color);
+      tft.drawFastHLine(12, 132, 216, C_TRACK);
+      tft.setTextColor(C_GREY, TFT_BLACK);
+      tft.drawString("WK", 12, 140);
+      tft.setTextColor(it.color, TFT_BLACK);
+      tft.drawString(it.weekReset, 12, 192);
+      drawThinBar(12, 212, 216, 4, it.weekPct, it.color);
+      tft.unloadFont();
+      tft.loadFont(Inter32);
+      tft.setTextDatum(TL_DATUM);
+      tft.setTextColor(C_WHITE, TFT_BLACK);
+      tft.drawString(pctText(it.shortPct), 12, 64);
+      tft.drawString(pctText(it.weekPct), 12, 156);
+      tft.unloadFont();
+    } else {
+      bool useShort = it.hasShort;
+      float pct = useShort ? it.shortPct : it.weekPct;
+      String rst = useShort ? it.shortReset : it.weekReset;
+      tft.setTextColor(C_GREY, TFT_BLACK);
+      tft.drawString(useShort ? "5H" : "WK", 12, 74);
+      tft.setTextColor(it.color, TFT_BLACK);
+      tft.drawString(rst, 12, 132);
+      drawThinBar(12, 154, 216, 5, pct, it.color);
+      tft.unloadFont();
+      tft.loadFont(Inter32);
+      tft.setTextDatum(TL_DATUM);
+      tft.setTextColor(C_WHITE, TFT_BLACK);
+      tft.drawString(pctText(pct), 12, 94);
+      tft.unloadFont();
+    }
+    return;
+  }
+
+  if (count == 2) {
+    const int ys[2] = {28, 132};
+    tft.drawFastHLine(10, 125, 220, C_TRACK);
+    for (int i = 0; i < 2; i++) {
+      const SummaryItem &it = items[i];
+      int y = ys[i];
+      tft.setTextDatum(TL_DATUM);
+      tft.setTextColor(it.color, TFT_BLACK);
+      tft.drawString(it.name, 12, y);
+      if (it.hasShort && it.hasWeek) {
+        tft.setTextColor(C_GREY, TFT_BLACK);
+        tft.drawString("5H", 12, y + 18);
+        tft.drawString("WK", 124, y + 18);
+        tft.setTextColor(it.color, TFT_BLACK);
+        tft.drawString(it.shortReset, 12, y + 70);
+        tft.drawString(it.weekReset, 124, y + 70);
+        drawThinBar(12, y + 88, 102, 3, it.shortPct, it.color);
+        drawThinBar(124, y + 88, 102, 3, it.weekPct, it.color);
+      } else {
+        bool useShort = it.hasShort;
+        float pct = useShort ? it.shortPct : it.weekPct;
+        String rst = useShort ? it.shortReset : it.weekReset;
+        tft.setTextColor(C_GREY, TFT_BLACK);
+        tft.drawString(useShort ? "5H" : "WK", 12, y + 18);
+        tft.setTextColor(it.color, TFT_BLACK);
+        tft.drawString(rst, 12, y + 70);
+        drawThinBar(12, y + 88, 214, 3, pct, it.color);
+      }
+    }
+    tft.unloadFont();
+    tft.loadFont(Inter32);
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(C_WHITE, TFT_BLACK);
+    for (int i = 0; i < 2; i++) {
+      const SummaryItem &it = items[i];
+      int y = ys[i] + 34;
+      if (it.hasShort && it.hasWeek) {
+        tft.drawString(pctText(it.shortPct), 12, y);
+        tft.drawString(pctText(it.weekPct), 124, y);
+      } else {
+        tft.drawString(pctText(it.hasShort ? it.shortPct : it.weekPct), 12, y);
+      }
+    }
+    tft.unloadFont();
+    return;
+  }
+
+  // count == 3: three compact rows separated by 1px hairline dividers
+  const int ys[3] = {28, 96, 164};
+  tft.drawFastHLine(10, 91, 220, C_TRACK);
+  tft.drawFastHLine(10, 159, 220, C_TRACK);
+  for (int i = 0; i < 3; i++) {
+    const SummaryItem &it = items[i];
+    int y = ys[i];
+    tft.setTextDatum(TL_DATUM);
+    tft.setTextColor(it.color, TFT_BLACK);
+    tft.drawString(it.name, 10, y + 4);
+    if (it.hasShort && it.hasWeek) {
+      tft.setTextColor(C_GREY, TFT_BLACK);
+      tft.drawString("5H", 74, y);
+      tft.drawString("WK", 154, y);
+      tft.setTextColor(it.color, TFT_BLACK);
+      tft.drawString(it.shortReset, 74, y + 38);
+      tft.drawString(it.weekReset, 154, y + 38);
+      drawThinBar(74, y + 54, 72, 3, it.shortPct, it.color);
+      drawThinBar(154, y + 54, 72, 3, it.weekPct, it.color);
+    } else {
+      bool useShort = it.hasShort;
+      float pct = useShort ? it.shortPct : it.weekPct;
+      String rst = useShort ? it.shortReset : it.weekReset;
+      tft.setTextColor(C_GREY, TFT_BLACK);
+      tft.drawString(useShort ? "5H" : "WK", 74, y);
+      tft.setTextColor(it.color, TFT_BLACK);
+      tft.setTextDatum(TR_DATUM);
+      tft.drawString(rst, 226, y + 20);
+      tft.setTextDatum(TL_DATUM);
+      drawThinBar(74, y + 54, 152, 3, pct, it.color);
+    }
+  }
+  tft.unloadFont();
+  for (int i = 0; i < 3; i++) {
+    const SummaryItem &it = items[i];
+    int y = ys[i] + 16;
+    if (it.hasShort && it.hasWeek) {
+      drawDotText(pctText(it.shortPct).c_str(), 74, y, 3, 1, C_WHITE);
+      drawDotText(pctText(it.weekPct).c_str(), 154, y, 3, 1, C_WHITE);
+    } else {
+      drawDotText(pctText(it.hasShort ? it.shortPct : it.weekPct).c_str(), 74, y, 3, 1, C_WHITE);
+    }
+  }
+}
+
 // Bridge unreachable, or someone is waiting on an approval prompt: flash the
 // outermost 3px. It lives in the page's padding, so clearing it to black is
 // enough - no need to repaint the cards underneath. (The pet page uses the
@@ -1190,7 +1448,7 @@ void drawAlertBorder(bool on) {
   tft.fillRect(SCREEN_W - ALERT_W, 0, ALERT_W, SCREEN_H, c);
 }
 
-bool anyNeedsInput() { return claudeStatus.needsInput || codexStatus.needsInput; }
+bool anyNeedsInput() { return claudeStatus.needsInput || codexStatus.needsInput || antigravityStatus.needsInput; }
 
 // ---------- pet page ----------
 
@@ -1992,6 +2250,8 @@ bool parseStatusJson(const String &payload) {
     claudeStatus.sevenDayPct = c["seven_day_pct"] | -1.0;
     claudeStatus.sevenDayResetMin = c["seven_day_reset_min"] | -1;
     claudeStatus.sevenDayResetAt = (time_t)(c["seven_day_reset_at"] | 0.0);
+    claudeStatus.enabled = c["enabled"].is<bool>() ? c["enabled"].as<bool>()
+        : (claudeStatus.status != "offline" || claudeStatus.fiveHourPct >= 0 || claudeStatus.sevenDayPct >= 0);
     claudeStatus.needsInput = c["needs_input"] | false;
   }
 
@@ -2006,7 +2266,27 @@ bool parseStatusJson(const String &payload) {
     codexStatus.weeklyPct = x["weekly_pct"] | -1.0;
     codexStatus.weeklyResetMin = x["weekly_reset_min"] | -1;
     codexStatus.weeklyResetAt = (time_t)(x["weekly_reset_at"] | 0.0);
+    codexStatus.enabled = x["enabled"].is<bool>() ? x["enabled"].as<bool>()
+        : (codexStatus.status != "offline" || codexStatus.primaryPct >= 0 || codexStatus.weeklyPct >= 0);
     codexStatus.needsInput = x["needs_input"] | false;
+  }
+
+  JsonObject ag = doc["antigravity"];
+  if (!ag.isNull()) {
+    antigravityStatus.status = ag["status"] | "offline";
+    antigravityStatus.primaryPct = ag["primary_pct"] | -1.0;
+    antigravityStatus.primaryResetMin = ag["primary_reset_min"] | -1;
+    antigravityStatus.primaryResetAt = (time_t)(ag["primary_reset_at"] | 0.0);
+    antigravityStatus.primaryWindowMin = ag["primary_window_min"] | 300;
+    antigravityStatus.weeklyPct = ag["weekly_pct"] | -1.0;
+    antigravityStatus.weeklyResetMin = ag["weekly_reset_min"] | -1;
+    antigravityStatus.weeklyResetAt = (time_t)(ag["weekly_reset_at"] | 0.0);
+    antigravityStatus.enabled = ag["enabled"].is<bool>() ? ag["enabled"].as<bool>()
+        : (antigravityStatus.status != "offline" || antigravityStatus.primaryPct >= 0 || antigravityStatus.weeklyPct >= 0);
+    antigravityStatus.needsInput = ag["needs_input"] | false;
+  } else {
+    antigravityStatus.enabled = false;
+    antigravityStatus.status = "offline";
   }
   statusMusicPlaying = doc["music_playing"] | false;
   return true;
@@ -2061,6 +2341,8 @@ void pollBridge() {
   DisplayMode eff = effectiveMode();
   if (eff == MODE_DUAL) {
     drawDualQuota(false); // in place: only the numbers that changed repaint
+  } else if (eff == MODE_SUMMARY) {
+    drawSummaryQuota(false);
   } else if (eff != MODE_NET && eff != MODE_MUSIC && eff != MODE_STOCK) {
     // Only a real app switch clears the screen; a plain data refresh paints
     // in place so the poll doesn't flash the whole display.
@@ -2096,6 +2378,11 @@ void showMainUiIfNeeded() {
     drawDualQuota(true);
     return;
   }
+  if (displayMode == MODE_SUMMARY) {
+    lastEffectiveMode = MODE_SUMMARY;
+    drawSummaryQuota(true);
+    return;
+  }
   updateActiveApp();
   drawActiveApp();
 }
@@ -2117,6 +2404,8 @@ void handleSerialFrame(char *line) {
       DisplayMode eff = effectiveMode();
       if (eff == MODE_DUAL) {
         drawDualQuota(false);
+      } else if (eff == MODE_SUMMARY) {
+        drawSummaryQuota(false);
       } else if (eff != MODE_NET && eff != MODE_MUSIC && eff != MODE_STOCK) {
         if (updateActiveApp()) drawActiveApp();
         else refreshActiveApp();
@@ -2255,7 +2544,18 @@ void handleRoot() {
           (codexStatus.primaryPct >= 0 ? "5h " + String(codexStatus.primaryPct, 0) + "%"
            : codexStatus.weeklyPct >= 0 ? "Wk " + String(codexStatus.weeklyPct, 0) + "%"
                                         : "5h ?") + "</td></tr>";
+  html += "<tr><td>Gemini</td><td>" + htmlEscape(antigravityStatus.enabled ? antigravityStatus.status : String("disabled")) + "</td></tr>";
   html += "</table>";
+
+  html += "<form method='POST' action='/api/display'>";
+  html += "<input type='hidden' name='redirect' value='1'>";
+  html += "<label>显示模式</label><select name='mode'>";
+  html += String("<option value='auto'") + (displayMode == MODE_AUTO ? " selected" : "") + ">自动轮换</option>";
+  html += String("<option value='codex'") + (displayMode == MODE_CODEX ? " selected" : "") + ">固定 Codex</option>";
+  html += String("<option value='claude'") + (displayMode == MODE_CLAUDE ? " selected" : "") + ">固定 Claude</option>";
+  html += String("<option value='dual'") + (displayMode == MODE_DUAL ? " selected" : "") + ">双栏额度</option>";
+  html += String("<option value='summary'") + (displayMode == MODE_SUMMARY ? " selected" : "") + ">已启用总览</option>";
+  html += "</select><button type='submit'>应用显示模式</button></form>";
 
   html += "<form method='POST' action='/reset-wifi' onsubmit=\"return confirm('清除 WiFi "
           "设置并重启？设备会开启配网热点。');\">";
@@ -2313,7 +2613,7 @@ void handleApiInfo() {
 void handleApiDisplay() {
   String mode = webServer.arg("mode");
   if (!setDisplayModeByName(mode)) {
-    webServer.send(400, "text/plain", "mode must be auto|claude|codex|net|music|stock|dual");
+    webServer.send(400, "text/plain", "mode must be auto|claude|codex|net|music|stock|dual|summary");
     return;
   }
   saveDisplayMode();
@@ -2329,9 +2629,16 @@ void handleApiDisplay() {
     lastStockPollMs = 0; // poll + draw on the next loop tick
   } else if (displayMode == MODE_DUAL) {
     drawDualQuota(true); // unconditional: also repaints over a previous net chart
+  } else if (displayMode == MODE_SUMMARY) {
+    drawSummaryQuota(true);
   } else {
     updateActiveApp();
     drawActiveApp(); // unconditional: also repaints over a previous net chart
+  }
+  if (webServer.arg("redirect") == "1") {
+    webServer.sendHeader("Location", "/");
+    webServer.send(303);
+    return;
   }
   webServer.send(200, "text/plain", "ok");
 }
@@ -2447,7 +2754,7 @@ void handleSpriteReset(ActiveApp slot) {
   // The dual page carries no sprite, so a sprite change must not repaint the
   // pet page over it. (updateActiveApp() still runs there, so currentApp is
   // meaningful and this guard is what keeps the page intact.)
-  if (currentApp == slot && effectiveMode() != MODE_DUAL) drawActiveApp();
+  if (currentApp == slot && effectiveMode() != MODE_DUAL && effectiveMode() != MODE_SUMMARY) drawActiveApp();
   webServer.send(200, "text/plain", "ok");
 }
 
@@ -2677,7 +2984,7 @@ void handleSpriteUploadDone(ActiveApp slot) {
   // The dual page carries no sprite, so a sprite change must not repaint the
   // pet page over it. (updateActiveApp() still runs there, so currentApp is
   // meaningful and this guard is what keeps the page intact.)
-  if (currentApp == slot && effectiveMode() != MODE_DUAL) drawActiveApp();
+  if (currentApp == slot && effectiveMode() != MODE_DUAL && effectiveMode() != MODE_SUMMARY) drawActiveApp();
 
   if (ok) {
     webServer.send(200, "text/plain", "ok");
@@ -2783,6 +3090,7 @@ void loop() {
   if (resetTimeFormatDirty) {
     resetTimeFormatDirty = false;
     if (eff == MODE_DUAL) drawDualQuota(true);
+    else if (eff == MODE_SUMMARY) drawSummaryQuota(true);
     else if (eff != MODE_NET && eff != MODE_MUSIC && eff != MODE_STOCK) drawActiveApp();
   }
   if (eff != lastEffectiveMode) {
@@ -2798,6 +3106,8 @@ void loop() {
       lastStockPollMs = 0;
     } else if (eff == MODE_DUAL) {
       drawDualQuota(true);
+    } else if (eff == MODE_SUMMARY) {
+      drawSummaryQuota(true);
     } else {
       updateActiveApp();
       drawActiveApp();
@@ -2828,7 +3138,7 @@ void loop() {
       if (!wiredActive()) pollStock();
     }
     if (!stockChromeDrawn || stockDirty) drawStockScreen();
-  } else if (eff == MODE_DUAL) {
+  } else if (eff == MODE_DUAL || eff == MODE_SUMMARY) {
     // dual quota page: nothing animates. Numbers repaint from onStatusUpdated()
     // on each poll; the only moving thing here is the alert border.
     static bool alertShown = false;

@@ -2,6 +2,7 @@
 !AIClockBridge.Linux.csproj
 !Models.cs
 !SettingsStore.cs
+!WebAuthService.cs
 !QuotaParser.cs
 !Credentials.cs
 !CodexRpc.cs

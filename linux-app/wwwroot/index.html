@@ -8,10 +8,27 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <div class="shell">
+  <section id="auth-gate" class="auth-gate" aria-labelledby="auth-title" hidden>
+    <form id="auth-form" class="auth-card">
+      <div class="auth-brand">
+        <img src="/icon.svg" alt="" width="44" height="44">
+        <div>
+          <h1 id="auth-title">AIClock</h1>
+          <p class="subtle">小屏幕控制台登录验证</p>
+        </div>
+      </div>
+      <label for="auth-password">访问密码
+        <input id="auth-password" type="password" autocomplete="current-password" placeholder="请输入配置文件中的登录密码" required>
+      </label>
+      <p id="auth-error" class="quota-error" role="alert" hidden></p>
+      <button id="auth-submit" class="button primary full" type="submit">登录控制台</button>
+      <p class="hint">设备拉取额度使用的 /status 接口无需登录验证，仅网页控制台受密码保护。</p>
+    </form>
+  </section>
+  <div id="app-shell" class="shell">
     <header class="masthead">
       <a class="brand" href="/"><img src="/icon.svg" alt="" width="44" height="44"><span>AIClock<small>小屏幕控制台</small></span></a>
-      <div class="service-status"><span class="service-mode" id="service-mode" aria-live="polite">Codex 模式：加载中</span><span class="connection" id="connection">正在连接服务</span></div>
+      <div class="service-status"><span class="service-mode" id="service-mode" aria-live="polite">Codex 模式：加载中</span><span class="connection" id="connection">正在连接服务</span><button id="auth-logout" class="text-button" type="button" hidden>退出登录</button></div>
     </header>
     <nav class="navigation" aria-label="主导航">
       <button class="active" data-view="overview" aria-current="page">额度概览</button>
@@ -190,10 +207,10 @@
         <section class="panel device-controls"><div class="panel-title"><h2>小屏幕设置</h2><label class="target-label">设置目标<select id="device-target"><option value="">请先添加设备</option></select></label></div>
           <p id="device-config-empty" class="empty-devices">先在上方添加小屏幕，再选择设备配置显示模式与亮度。</p>
           <div id="device-setting-list" class="device-setting-list" hidden>
-            <section class="device-setting-row"><div class="device-setting-heading"><strong>显示模式</strong><small>设置屏幕当前显示的额度布局</small></div><div class="device-setting-fields"><label>模式<select id="display-mode"><option value="auto">自动轮换</option><option value="codex">固定 Codex</option><option value="claude">固定 Claude</option><option value="dual">双栏额度</option></select></label><button id="set-display" class="button">应用模式</button></div></section>
+            <section class="device-setting-row"><div class="device-setting-heading"><strong>显示模式</strong><small>设置屏幕当前显示的额度布局</small></div><div class="device-setting-fields"><label>模式<select id="display-mode"><option value="auto">自动轮换</option><option value="codex">固定 Codex</option><option value="claude">固定 Claude</option><option value="dual">双栏额度</option><option value="summary">已启用总览</option></select></label><button id="set-display" class="button">应用模式</button></div></section>
             <section class="device-setting-row"><div class="device-setting-heading"><strong>重置时间显示</strong><small>5 小时与周额度共用，保存到屏幕后重启保留；日期时间跟随桥接端时区</small></div><div class="device-setting-fields"><label>显示方式<select id="reset-time-format"><option value="countdown">倒计时</option><option value="datetime">具体日期时间</option></select></label><button id="set-reset-time" class="button">应用时间格式</button></div></section>
             <section class="device-setting-row"><div class="device-setting-heading"><strong>屏幕亮度</strong><small>设置正常使用时的亮度</small></div><div class="device-setting-fields device-setting-fields--brightness"><label for="brightness">亮度<input id="brightness" type="range" min="0" max="100" value="70"></label><output id="brightness-value" for="brightness">70%</output><button id="set-brightness" class="button">应用亮度</button></div></section>
-            <section class="device-setting-row"><div class="device-setting-heading"><strong>定时页面</strong><small>按服务所在电脑的本地时间执行</small></div><div class="device-setting-fields device-setting-fields--schedule"><label class="checkbox-label"><input id="page-schedule-enabled" type="checkbox">按时间开启</label><label>页面模式<select id="page-mode"><option value="auto">自动轮换</option><option value="codex">固定 Codex</option><option value="claude">固定 Claude</option><option value="dual">双栏额度</option></select></label><label>开启时间<input id="page-on-time" type="time" required></label><label>关闭时间<input id="page-off-time" type="time" required></label></div></section>
+            <section class="device-setting-row"><div class="device-setting-heading"><strong>定时页面</strong><small>按服务所在电脑的本地时间执行</small></div><div class="device-setting-fields device-setting-fields--schedule"><label class="checkbox-label"><input id="page-schedule-enabled" type="checkbox">按时间开启</label><label>页面模式<select id="page-mode"><option value="auto">自动轮换</option><option value="codex">固定 Codex</option><option value="claude">固定 Claude</option><option value="dual">双栏额度</option><option value="summary">已启用总览</option></select></label><label>开启时间<input id="page-on-time" type="time" required></label><label>关闭时间<input id="page-off-time" type="time" required></label></div></section>
             <section class="device-setting-row"><div class="device-setting-heading"><strong>关闭亮度</strong><small>定时关闭页面时应用</small></div><div class="device-setting-fields device-setting-fields--brightness"><label for="page-off-brightness">亮度<input id="page-off-brightness" type="range" min="0" max="100"></label><output id="page-off-brightness-value" for="page-off-brightness">0%</output></div></section>
             <section class="device-setting-row"><div class="device-setting-heading"><strong>夜间亮度</strong><small>仅在页面开启期间生效</small></div><div class="device-setting-fields device-setting-fields--night"><label class="checkbox-label"><input id="night-mode-enabled" type="checkbox">启用夜间亮度</label><label>开始时间<input id="night-start" type="time" required></label><label>结束时间<input id="night-end" type="time" required></label><label for="night-brightness">亮度<input id="night-brightness" type="range" min="0" max="100"></label><output id="night-brightness-value" for="night-brightness">0%</output></div></section>
           </div>

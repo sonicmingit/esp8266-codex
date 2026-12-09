@@ -209,13 +209,32 @@ public sealed class AntigravityAuthService : IDisposable
 
     public async Task<IResult> ReadQuota(bool forceRefresh, CancellationToken ct)
     {
+        var result = await ReadQuotaCore(forceRefresh, ct);
+        return result.HttpResult;
+    }
+
+    public async Task<AntigravityQuota.Snapshot?> TryGetSnapshot(CancellationToken ct)
+    {
+        try
+        {
+            var result = await ReadQuotaCore(false, ct);
+            return result.Snapshot;
+        }
+        catch
+        {
+            lock (gate) return cachedSnapshot;
+        }
+    }
+
+    async Task<(IResult HttpResult, AntigravityQuota.Snapshot? Snapshot)> ReadQuotaCore(bool forceRefresh, CancellationToken ct)
+    {
         var config = settings.Current;
         if (!config.AntigravityEnabled)
-            return Results.NotFound(new { error = "未启用 Antigravity 套餐额度。", disabled = true });
+            return (Results.NotFound(new { error = "未启用 Antigravity 套餐额度。", disabled = true }), null);
 
         var creds = LoadCredentials();
         if (creds is null || string.IsNullOrWhiteSpace(creds.RefreshToken))
-            return Results.NotFound(new { error = "尚未登录 Antigravity 账号，请先完成 Google OAuth 登录或导入 Refresh Token。", unconfigured = true });
+            return (Results.NotFound(new { error = "尚未登录 Antigravity 账号，请先完成 Google OAuth 登录或导入 Refresh Token。", unconfigured = true }), null);
 
         var minInterval = TimeSpan.FromSeconds(Math.Clamp(config.RefreshSeconds, 30, 3600));
         if (!forceRefresh)
@@ -223,7 +242,7 @@ public sealed class AntigravityAuthService : IDisposable
             lock (gate)
             {
                 if (cachedSnapshot is not null && cachedAt is { } ts && (clock.GetUtcNow() - ts) < minInterval)
-                    return Results.Ok(cachedSnapshot);
+                    return (Results.Ok(cachedSnapshot), cachedSnapshot);
             }
         }
 
@@ -232,14 +251,14 @@ public sealed class AntigravityAuthService : IDisposable
         {
             creds = LoadCredentials();
             if (creds is null || string.IsNullOrWhiteSpace(creds.RefreshToken))
-                return Results.NotFound(new { error = "尚未登录 Antigravity 账号，请先完成 Google OAuth 登录或导入 Refresh Token。", unconfigured = true });
+                return (Results.NotFound(new { error = "尚未登录 Antigravity 账号，请先完成 Google OAuth 登录或导入 Refresh Token。", unconfigured = true }), null);
 
             if (!forceRefresh)
             {
                 lock (gate)
                 {
                     if (cachedSnapshot is not null && cachedAt is { } ts && (clock.GetUtcNow() - ts) < minInterval)
-                        return Results.Ok(cachedSnapshot);
+                        return (Results.Ok(cachedSnapshot), cachedSnapshot);
                 }
             }
 
@@ -266,18 +285,18 @@ public sealed class AntigravityAuthService : IDisposable
                 cachedAt = clock.GetUtcNow();
                 lastError = null;
             }
-            return Results.Ok(snapshot);
+            return (Results.Ok(snapshot), snapshot);
         }
         catch (BridgeException e)
         {
             lock (gate) lastError = e.Message;
-            return Results.Problem(e.Message, statusCode: e.StatusCode is >= 400 and < 600 ? e.StatusCode : 503);
+            return (Results.Problem(e.Message, statusCode: e.StatusCode is >= 400 and < 600 ? e.StatusCode : 503), cachedSnapshot);
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or IOException)
         {
             const string message = "暂时无法从 Google 获取 Antigravity 额度，请检查网络连接后重试。";
             lock (gate) lastError = message;
-            return Results.Problem(message, statusCode: 503);
+            return (Results.Problem(message, statusCode: 503), cachedSnapshot);
         }
         finally
         {

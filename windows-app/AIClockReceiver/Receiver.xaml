@@ -14,6 +14,7 @@
     <SolidColorBrush x:Key="Meter" Color="#78DC91"/>
     <SolidColorBrush x:Key="Claude" Color="#F58A61"/>
     <SolidColorBrush x:Key="Codex" Color="#A1A8FF"/>
+    <SolidColorBrush x:Key="Gemini" Color="#4FC3A1"/>
     <Style TargetType="Button">
       <Setter Property="Width" Value="30"/><Setter Property="Height" Value="30"/>
       <Setter Property="Foreground" Value="{DynamicResource Quiet}"/>
@@ -33,8 +34,46 @@
     <Style x:Key="ProviderName" TargetType="TextBlock">
       <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="19"/>
       <Setter Property="Foreground" Value="{DynamicResource Claude}"/>
-      <Style.Triggers><DataTrigger Binding="{Binding Name}" Value="Codex"><Setter Property="Foreground" Value="{DynamicResource Codex}"/></DataTrigger></Style.Triggers>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Name}" Value="Codex"><Setter Property="Foreground" Value="{DynamicResource Codex}"/></DataTrigger>
+        <DataTrigger Binding="{Binding Name}" Value="Gemini"><Setter Property="Foreground" Value="{DynamicResource Gemini}"/></DataTrigger>
+      </Style.Triggers>
     </Style>
+    <DataTemplate x:Key="SummaryProviderRow">
+      <StackPanel Margin="0,8,0,8">
+        <DockPanel Margin="0,0,0,6">
+          <TextBlock DockPanel.Dock="Right" Text="{Binding Activity}" Foreground="{DynamicResource Quiet}" FontSize="12" VerticalAlignment="Center"/>
+          <TextBlock Text="{Binding Name}" Style="{StaticResource ProviderName}" FontSize="17"/>
+        </DockPanel>
+        <ItemsControl ItemsSource="{Binding Windows}" Foreground="{Binding AccentHex}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <StackPanel Margin="0,0,12,0" ToolTip="{Binding Reset}">
+                <TextBlock Text="{Binding Label}" FontSize="11.5" Foreground="{DynamicResource Quiet}"/>
+                <TextBlock Text="{Binding Percent}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource Number}" Typography.NumeralAlignment="Tabular"/>
+                <TextBlock Text="{Binding Reset}" FontSize="11.5" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Margin="0,2,0,4"/>
+                <ProgressBar Value="{Binding DisplayValue, Mode=OneWay}" Maximum="100" Height="4" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
+                  <ProgressBar.Template><ControlTemplate TargetType="ProgressBar">
+                    <Grid x:Name="PART_Track"><Border CornerRadius="2" Background="{DynamicResource Line}"/>
+                      <Border x:Name="PART_Indicator" HorizontalAlignment="Left" CornerRadius="2" Background="{TemplateBinding Foreground}"/>
+                    </Grid>
+                  </ControlTemplate></ProgressBar.Template>
+                </ProgressBar>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Text="暂无额度数据" Foreground="{DynamicResource Quiet}" FontSize="13">
+          <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers><DataTrigger Binding="{Binding Windows.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+          </Style></TextBlock.Style>
+        </TextBlock>
+        <Border Height="1" Background="{DynamicResource Line}" Margin="0,12,0,0"/>
+      </StackPanel>
+    </DataTemplate>
     <DataTemplate x:Key="WindowData">
       <StackPanel Margin="0,2,0,6" ToolTip="{Binding Reset}" AutomationProperties.HelpText="{Binding Reset}">
         <DockPanel LastChildFill="True">
@@ -133,6 +172,10 @@
         <Border Grid.Column="1" Background="{DynamicResource Line}"/>
         <ContentControl x:Name="RightColumn" Grid.Column="2" ContentTemplate="{StaticResource Column}" Focusable="False"/>
       </Grid>
+      <StackPanel x:Name="Summary" Visibility="Collapsed" Margin="16,4,16,6">
+        <ItemsControl x:Name="SummaryList" ItemTemplate="{StaticResource SummaryProviderRow}" Focusable="False"/>
+        <TextBlock x:Name="SummaryEmpty" Text="尚未启用任何额度数据源" Visibility="Collapsed" Foreground="{DynamicResource Quiet}" FontSize="14" HorizontalAlignment="Center" Margin="0,28,0,28"/>
+      </StackPanel>
       <StackPanel x:Name="Empty" Margin="14,28,14,28" HorizontalAlignment="Center">
         <TextBlock x:Name="EmptyTitle" Text="连接你的桥接服务" FontSize="19" TextAlignment="Center"/>
         <TextBlock x:Name="EmptyHint" Text="在设置中填写发射端地址" Margin="0,7,0,0" Foreground="{DynamicResource Quiet}" TextWrapping="Wrap" TextAlignment="Center"/>

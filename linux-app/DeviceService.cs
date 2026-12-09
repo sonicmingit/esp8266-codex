@@ -39,7 +39,7 @@ public sealed class DeviceService(SettingsStore settings, HttpClient http)
     public Task Display(string mode, CancellationToken ct) => Display(null, mode, ct);
     public Task Display(string? id, string mode, CancellationToken ct)
     {
-        if (mode is not ("auto" or "claude" or "codex" or "dual")) throw new BridgeException("显示模式不支持。");
+        if (mode is not ("auto" or "claude" or "codex" or "dual" or "summary")) throw new BridgeException("显示模式不支持。");
         return Post(id, "api/display", new() { ["mode"] = mode }, ct);
     }
     public Task Brightness(int level, CancellationToken ct) => Brightness(null, level, ct);
@@ -57,7 +57,7 @@ public sealed class DeviceService(SettingsStore settings, HttpClient http)
     {
         if (mode is not null)
         {
-            if (mode is not ("auto" or "claude" or "codex" or "dual")) throw new BridgeException("定时页面模式无效。");
+            if (mode is not ("auto" or "claude" or "codex" or "dual" or "summary")) throw new BridgeException("定时页面模式无效。");
             await Post(id, "api/display", new() { ["mode"] = mode }, ct);
         }
         await Brightness(id, brightness, ct);

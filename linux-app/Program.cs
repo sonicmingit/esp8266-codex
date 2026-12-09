@@ -12,6 +12,7 @@ builder.Services.AddSingleton(sp => new QuotaService(settings, new HttpClient { 
 builder.Services.AddHostedService(sp => sp.GetRequiredService<QuotaService>());
 builder.Services.AddSingleton<CodexLoginService>();
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<WebAuthService>();
 builder.Services.AddSingleton(sp => new AntigravityAuthService(settings, new HttpClient { Timeout = TimeSpan.FromSeconds(25) }, sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<MessageScheduleService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<MessageScheduleService>());
@@ -36,6 +37,17 @@ app.Use(async (context, next) =>
             (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Authority != context.Request.Host.Value || uri.Scheme != context.Request.Scheme)))
         { context.Response.StatusCode = 403; await context.Response.WriteAsJsonAsync(new { error = "请从本服务页面发起操作，POST 请求须使用 application/json。" }); return; }
     }
+    var path = context.Request.Path;
+    if (path.StartsWithSegments("/api") && !path.StartsWithSegments("/api/auth"))
+    {
+        var webAuth = context.RequestServices.GetRequiredService<WebAuthService>();
+        if (!webAuth.IsAuthenticated(context))
+        {
+            context.Response.StatusCode = 401;
+            await context.Response.WriteAsJsonAsync(new { error = "请先登录控制台。", authRequired = true });
+            return;
+        }
+    }
     try { await next(context); }
     catch (BridgeException e) { if (!context.Response.HasStarted) { context.Response.StatusCode = e.StatusCode; await context.Response.WriteAsJsonAsync(new { error = e.Message }); } }
     catch (Exception e) when (e is HttpRequestException or OperationCanceledException)
@@ -46,7 +58,26 @@ app.Use(async (context, next) =>
 });
 app.UseDefaultFiles(); app.UseStaticFiles();
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok", version = "0.1.0" }));
-app.MapGet("/status", (QuotaService quota) => quota.FirmwareStatus());
+app.MapGet("/api/auth/status", (HttpContext ctx, WebAuthService auth) => Results.Ok(new
+{
+    enabled = auth.Enabled,
+    authenticated = auth.IsAuthenticated(ctx),
+    fromEnvironment = settings.WebPasswordFromEnvironment
+}));
+app.MapPost("/api/auth/login", (HttpContext ctx, WebLoginRequest request, WebAuthService auth) => auth.Login(ctx, request.Password));
+app.MapPost("/api/auth/logout", (HttpContext ctx, WebAuthService auth) => auth.Logout(ctx));
+app.MapGet("/status", async (QuotaService quota, SettingsStore store, AntigravityAuthService agAuth, TimeProvider clock, CancellationToken ct) =>
+{
+    var config = store.Current;
+    AntigravityQuota.Snapshot? agSnapshot = null;
+    if (config.AntigravityEnabled)
+    {
+        agSnapshot = config.AntigravityMode == "oauth"
+            ? await agAuth.TryGetSnapshot(ct)
+            : await AntigravityQuota.TryReadSnapshot(store, ct);
+    }
+    return quota.FirmwareStatus(AntigravityQuota.ToFirmwarePayload(config.AntigravityEnabled, agSnapshot, clock));
+});
 app.MapGet("/api/usage", (QuotaService quota) => quota.Snapshot());
 app.MapGet("/api/usage/gemini", GeminiUsage.Read);
 app.MapGet("/api/usage/antigravity", (SettingsStore store, AntigravityAuthService agAuth, CancellationToken ct) =>
@@ -74,7 +105,7 @@ app.MapPost("/api/messages/schedule", (MessageSchedule next) =>
 app.MapPost("/api/messages/send", (MessageScheduleService messages, IHostApplicationLifetime lifetime) => messages.Run(false, lifetime.ApplicationStopping));
 app.MapGet("/api/settings", () => new
 {
-    settings = settings.Current,
+    settings = settings.Current with { WebPassword = "" },
     runtime = new
     {
         port = settings.EffectivePort,
@@ -82,12 +113,14 @@ app.MapGet("/api/settings", () => new
         docker = settings.Docker,
         dataDir = settings.DataDirectory,
         antigravityQuotaFile = settings.EffectiveAntigravityQuotaFile(),
-        antigravityQuotaFileFromEnvironment = settings.AntigravityQuotaFileFromEnvironment
+        antigravityQuotaFileFromEnvironment = settings.AntigravityQuotaFileFromEnvironment,
+        webPasswordConfigured = settings.WebPasswordEnabled,
+        webPasswordFromEnvironment = settings.WebPasswordFromEnvironment
     }
 });
 app.MapPost("/api/settings", (BridgeSettings next, QuotaService quota) =>
 {
-    settings.Save(next); quota.SettingsChanged();
+    settings.Save(next with { WebPassword = settings.Current.WebPassword }); quota.SettingsChanged();
     return Results.Ok(new { ok = true, restartRequired = !settings.PortFromEnvironment && next.Port != settings.EffectivePort });
 });
 app.MapGet("/api/devices", () => settings.Current.Devices);
@@ -197,3 +230,4 @@ record AntigravityOAuthStartRequest(string? AccountType);
 record AntigravityOAuthCompleteRequest(string? CallbackInput);
 record AntigravityImportRequest(string? Input, string? AccountType);
 record AntigravityClientConfigRequest(string? AccountType, string? ClientId, string? ClientSecret);
+record WebLoginRequest(string? Password);

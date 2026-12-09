@@ -21,6 +21,10 @@ public final class RenderPreview implements WatchFace.Surface {
         g.setColor(new Color(color, true)); g.setStroke(new BasicStroke(stroke, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         g.draw(new Arc2D.Float(x - r, y - r, 2 * r, 2 * r, -start, -sweep, Arc2D.OPEN));
     }
+    public void rect(float x, float y, float width, float height, int color) {
+        g.setColor(new Color(color, true));
+        g.fill(new Rectangle2D.Float(x, y, width, height));
+    }
     public void text(String text, float x, float baseline, float size, int color, boolean mono) {
         g.setColor(new Color(color, true));
         Font base = new Font(mono ? "Monospaced" : "Microsoft YaHei", Font.PLAIN, 20);

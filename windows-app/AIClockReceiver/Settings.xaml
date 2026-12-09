@@ -9,12 +9,12 @@
     <TextBlock Text="窗口与额度" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,14"/>
     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
       <StackPanel><Label Target="{Binding ElementName=View}">窗口形态</Label>
-        <ComboBox x:Name="View"><ComboBoxItem>单宠物</ComboBoxItem><ComboBoxItem>双栏</ComboBoxItem><ComboBoxItem>贴边窄栏</ComboBoxItem></ComboBox></StackPanel>
+        <ComboBox x:Name="View"><ComboBoxItem>单宠物</ComboBoxItem><ComboBoxItem>双栏</ComboBoxItem><ComboBoxItem>贴边窄栏</ComboBoxItem><ComboBoxItem>已启用总览</ComboBoxItem></ComboBox></StackPanel>
       <StackPanel Grid.Column="2"><Label Target="{Binding ElementName=Amount}">额度显示</Label>
         <ComboBox x:Name="Amount"><ComboBoxItem>已使用量</ComboBoxItem><ComboBoxItem>剩余量</ComboBoxItem></ComboBox></StackPanel>
     </Grid>
     <Label Target="{Binding ElementName=Source}" Margin="0,12,0,5">单宠物与窄栏的来源</Label>
-    <ComboBox x:Name="Source"><ComboBoxItem>自动</ComboBoxItem><ComboBoxItem>Claude</ComboBoxItem><ComboBoxItem>Codex</ComboBoxItem></ComboBox>
+    <ComboBox x:Name="Source"><ComboBoxItem>自动</ComboBoxItem><ComboBoxItem>Claude</ComboBoxItem><ComboBoxItem>Codex</ComboBoxItem><ComboBoxItem>Gemini</ComboBoxItem></ComboBox>
     <Border Height="1" Background="#DAD6CF" Margin="0,17,0,12"/>
     <TextBlock Text="桌宠" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,8"/>
     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="65"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

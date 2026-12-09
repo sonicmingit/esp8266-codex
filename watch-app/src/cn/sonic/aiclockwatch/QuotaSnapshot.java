@@ -9,28 +9,31 @@ import java.util.SimpleTimeZone;
 
 /** Same wire format and window selection as firmware/src/main.cpp. No account credentials. */
 public final class QuotaSnapshot {
-    public final Provider claude, codex;
+    public final Provider claude, codex, antigravity;
     public final long receivedMs, serverEpoch;
     public final Integer utcOffset;
 
-    private QuotaSnapshot(Provider c, Provider x, long received, long epoch, Integer offset) {
-        claude = c; codex = x; receivedMs = received; serverEpoch = epoch; utcOffset = offset;
+    private QuotaSnapshot(Provider c, Provider x, Provider ag, long received, long epoch, Integer offset) {
+        claude = c; codex = x; antigravity = ag; receivedMs = received; serverEpoch = epoch; utcOffset = offset;
     }
 
     public static QuotaSnapshot parse(String json, long now) throws JSONException {
         JSONObject root = new JSONObject(json);
-        JSONObject c = root.optJSONObject("claude"), x = root.optJSONObject("codex");
-        if (c == null && x == null) throw new JSONException("不是桥接 /status 数据");
+        JSONObject c = root.optJSONObject("claude"), x = root.optJSONObject("codex"), ag = root.optJSONObject("antigravity");
+        if (c == null && x == null && ag == null) throw new JSONException("不是桥接 /status 数据");
         long ts = integer(root, "ts", 0);
         if (ts < 1577836800L || ts > 32503680000L) ts = 0;
         double offset = number(root, "utc_offset_min", Double.NaN);
         Integer zone = !Double.isNaN(offset) && offset == Math.rint(offset) && offset >= -720 && offset <= 840
                 ? (int)offset : null;
-        return new QuotaSnapshot(provider(c, true, now, ts), provider(x, false, now, ts), now, ts, zone);
+        return new QuotaSnapshot(provider(c, "Claude", true, now, ts),
+                provider(x, "Codex", false, now, ts),
+                provider(ag, "Gemini", false, now, ts), now, ts, zone);
     }
 
-    private static Provider provider(JSONObject o, boolean claude, long now, long ts) {
-        if (o == null) o = new JSONObject();
+    private static Provider provider(JSONObject o, String name, boolean claude, long now, long ts) {
+        boolean present = o != null;
+        if (!present) o = new JSONObject();
         String state = o.optString("status", "unknown");
         if (!state.equals("working") && !state.equals("idle") && !state.equals("offline")) state = "unknown";
         String primary = claude ? "five_hour" : "primary", weekly = claude ? "seven_day" : "weekly";
@@ -42,7 +45,11 @@ public final class QuotaSnapshot {
         // Legacy weekly-only Codex reports a 7-day primary and no secondary.
         if (!claude && week.used < 0 && duration >= 1440 && pct >= 0)
             week = window(o, primary, pct, now, ts);
-        return new Provider(claude ? "Claude" : "Codex", state,
+        boolean hasData = shortWindow != null || week.used >= 0;
+        boolean enabled = o.has("enabled")
+                ? Boolean.TRUE.equals(o.opt("enabled"))
+                : present && (!"offline".equals(state) || hasData);
+        return new Provider(name, state, enabled,
                 Boolean.TRUE.equals(o.opt("needs_input")), shortWindow, week);
     }
 
@@ -74,10 +81,10 @@ public final class QuotaSnapshot {
 
     public static final class Provider {
         public final String name, state;
-        public final boolean needsInput;
+        public final boolean enabled, needsInput;
         public final Window shortWindow, weekly;
-        Provider(String n, String s, boolean input, Window shortW, Window week) {
-            name = n; state = s; needsInput = input; shortWindow = shortW; weekly = week;
+        Provider(String n, String s, boolean en, boolean input, Window shortW, Window week) {
+            name = n; state = s; enabled = en; needsInput = input; shortWindow = shortW; weekly = week;
         }
         public boolean working() { return state.equals("working"); }
         public Window exhausted() {
@@ -86,6 +93,7 @@ public final class QuotaSnapshot {
             return null;
         }
         public double ringUsed() { return shortWindow == null ? weekly.used : shortWindow.used; }
+        public boolean hasWeekly() { return weekly != null && weekly.used >= 0; }
     }
 
     public static final class Window {

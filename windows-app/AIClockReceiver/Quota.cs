@@ -54,8 +54,10 @@ namespace AIClockReceiver
     {
         public string Name { get; private set; }
         public string State { get; private set; }
+        public bool Enabled { get; private set; }
         public bool Waiting { get; private set; }
         public bool Present { get; private set; }
+        public string AccentHex { get { return Name == "Claude" ? "#DE7552" : Name == "Gemini" ? "#4FC3A1" : "#8B94FF"; } }
         public string Activity { get; private set; }
         public BitmapSource Pet { get; private set; }
         public List<UsageWindow> Windows { get; private set; }
@@ -77,6 +79,9 @@ namespace AIClockReceiver
             if (duration > 0 && duration < 1440) Add(data, primary, "5 小时", ts);
             if (!Add(data, week, "周额度", ts) && !claude && duration >= 1440)
                 Add(data, primary, "周额度", ts);
+            Enabled = data.TryGetValue("enabled", out value) && value is bool
+                ? (bool)value
+                : Present && (State != "offline" || Windows.Count > 0);
         }
 
         private bool Add(Dictionary<string, object> data, string prefix, string label, double? ts)
@@ -93,8 +98,11 @@ namespace AIClockReceiver
             string activity = stale ? "缓存数据" : Waiting ? "待确认" : State == "working" ? "工作中" :
                 State == "idle" ? "空闲" : State == "offline" ? "来源离线" : "暂无状态";
             if (activity != Activity) { Activity = activity; Notify("Activity"); }
-            var pet = animation.Frame(Waiting, State == "working", stale || !Present ? 0 : motion);
-            if (Pet != pet) { Pet = pet; Notify("Pet"); }
+            if (animation != null)
+            {
+                var pet = animation.Frame(Waiting, State == "working", stale || !Present ? 0 : motion);
+                if (Pet != pet) { Pet = pet; Notify("Pet"); }
+            }
             foreach (var window in Windows) { window.SetRemaining(remaining); window.Update(elapsed); }
         }
 
@@ -106,7 +114,7 @@ namespace AIClockReceiver
 
     public sealed class Snapshot
     {
-        public Provider Claude, Codex;
+        public Provider Claude, Codex, Antigravity;
         public readonly Stopwatch Age = Stopwatch.StartNew();
         public static Snapshot Parse(string json)
         {
@@ -114,9 +122,24 @@ namespace AIClockReceiver
             if (root == null) throw new InvalidDataException("响应不是桥接状态");
             var c = ObjectField(root, "claude");
             var x = ObjectField(root, "codex");
-            if (c == null && x == null) throw new InvalidDataException("响应缺少额度来源");
+            var ag = ObjectField(root, "antigravity");
+            if (c == null && x == null && ag == null) throw new InvalidDataException("响应缺少额度来源");
             double? ts = Number(root, "ts");
-            return new Snapshot { Claude = new Provider("Claude", c, ts), Codex = new Provider("Codex", x, ts) };
+            return new Snapshot
+            {
+                Claude = new Provider("Claude", c, ts),
+                Codex = new Provider("Codex", x, ts),
+                Antigravity = new Provider("Gemini", ag, ts)
+            };
+        }
+
+        public List<Provider> EnabledProviders()
+        {
+            var list = new List<Provider>(3);
+            if (Codex != null && Codex.Enabled) list.Add(Codex);
+            if (Claude != null && Claude.Enabled) list.Add(Claude);
+            if (Antigravity != null && Antigravity.Enabled) list.Add(Antigravity);
+            return list;
         }
 
         private static Dictionary<string, object> ObjectField(Dictionary<string, object> data, string key)

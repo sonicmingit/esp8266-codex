@@ -224,7 +224,7 @@ public final class MainActivity extends Activity {
         form.addView(label("显示模式", 14));
         Spinner modes = new Spinner(this);
         modes.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"自动切换", "固定 Codex", "固定 Claude", "双栏额度"}));
+                new String[]{"自动切换", "固定 Codex", "固定 Claude", "双栏额度", "已启用总览"}));
         modes.setSelection(Math.max(0, Arrays.asList(WatchFace.MODES).indexOf(face.mode)));
         modes.setContentDescription("显示模式"); form.addView(modes, new LinearLayout.LayoutParams(-1, dp(48)));
         CheckBox remaining = check("显示剩余额度", face.remaining); form.addView(remaining);

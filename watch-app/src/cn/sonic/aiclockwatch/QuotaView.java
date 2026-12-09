@@ -87,6 +87,10 @@ public final class QuotaView extends View implements WatchFace.Surface {
         rect.set(x - radius, y - radius, x + radius, y + radius); canvas.drawArc(rect, start, sweep, false, paint);
         paint.setStrokeCap(Paint.Cap.BUTT);
     }
+    public void rect(float x, float y, float width, float height, int color) {
+        paint.setColor(color); paint.setStyle(Paint.Style.FILL);
+        canvas.drawRect(x, y, x + width, y + height, paint);
+    }
     public void text(String text, float x, float baseline, float size, int color, boolean mono) {
         paint.setStyle(Paint.Style.FILL); paint.setColor(color); paint.setTextAlign(Paint.Align.CENTER);
         paint.setTypeface(mono ? Typeface.MONOSPACE : Typeface.create("sans-serif", Typeface.NORMAL));

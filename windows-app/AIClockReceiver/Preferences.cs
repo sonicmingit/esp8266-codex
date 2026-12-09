@@ -8,6 +8,7 @@ namespace AIClockReceiver
     {
         public string Address { get; set; }
         public bool Dual { get; set; }
+        public bool Summary { get; set; }
         // Dual also remembers which full view the strip expands into.
         public bool Compact { get; set; }
         public bool Remaining { get; set; }
@@ -46,7 +47,7 @@ namespace AIClockReceiver
             var result = new JavaScriptSerializer().Deserialize<Preferences>(File.ReadAllText(file));
             if (result == null) throw new InvalidDataException("设置文件为空");
             Endpoint(result.Address);
-            if (result.Source < 0 || result.Source > 2) result.Source = 0;
+            if (result.Source < 0 || result.Source > 3) result.Source = 0;
             return result;
         }
 

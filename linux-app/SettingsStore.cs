@@ -16,6 +16,12 @@ public sealed class SettingsStore
         Environment.GetEnvironmentVariable("AICLOCK_ANTIGRAVITY_QUOTA_FILE") is { } path && !string.IsNullOrWhiteSpace(path)
             ? path.Trim() : null;
     public bool AntigravityQuotaFileFromEnvironment => EnvironmentAntigravityQuotaFile is not null;
+    public string? EnvironmentWebPassword =>
+        Environment.GetEnvironmentVariable("AICLOCK_WEB_PASSWORD") is { } pwd && !string.IsNullOrWhiteSpace(pwd)
+            ? pwd.Trim() : null;
+    public bool WebPasswordFromEnvironment => EnvironmentWebPassword is not null;
+    public string EffectiveWebPassword => EnvironmentWebPassword ?? (Current.WebPassword?.Trim() ?? "");
+    public bool WebPasswordEnabled => EffectiveWebPassword.Length > 0;
     public BridgeSettings Current { get { lock (gate) return current; } }
 
     public SettingsStore()
@@ -130,7 +136,7 @@ public sealed class SettingsStore
             ValidateHost(device.Host);
             if (device.DayBrightness is < 0 or > 100 || device.PageOffBrightness is < 0 or > 100 || device.NightBrightness is < 0 or > 100)
                 throw new BridgeException("小屏幕亮度必须在 0～100 之间。");
-            if (device.PageMode is not ("auto" or "claude" or "codex" or "dual"))
+            if (device.PageMode is not ("auto" or "claude" or "codex" or "dual" or "summary"))
                 throw new BridgeException("定时页面模式无效。");
             foreach (var time in new[] { device.PageOnTime, device.PageOffTime, device.NightStart, device.NightEnd })
                 if (!TimeOnly.TryParseExact(time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))

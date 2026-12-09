@@ -24,6 +24,7 @@ public sealed record BridgeSettings
     public int MinRefreshSeconds { get; init; } = 60;
     public int MaxRefreshSeconds { get; init; } = 600;
     public int RefreshUnchangedThreshold { get; init; } = 3;
+    public string WebPassword { get; init; } = "";
     public MessageSchedule MessageSchedule { get; init; } = new();
 }
 
