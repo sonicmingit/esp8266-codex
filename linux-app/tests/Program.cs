@@ -4,6 +4,8 @@ using System.Text.Json;
 using AIClockBridge.Linux;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 
 // Dependency-free integration runner. All credentials, HTTP responses and
@@ -86,7 +88,7 @@ if (args.FirstOrDefault() == "app-server")
 var tests = new List<(string Name, Func<Task> Run)>();
 var rootDir = Path.Combine(Path.GetTempPath(), "aiclock-tests-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(rootDir);
-var envNames = new[] { "AICLOCK_DATA_DIR", "AICLOCK_PORT", "AICLOCK_CODEX_HOME", "AICLOCK_CLAUDE_HOME", "AICLOCK_CODEX_MODE", "AICLOCK_ADVERTISED_HOST", "AICLOCK_CODEX_EXECUTABLE", "AICLOCK_FAKE_RPC", "OPENAI_API_KEY" };
+var envNames = new[] { "AICLOCK_DATA_DIR", "AICLOCK_PORT", "AICLOCK_CODEX_HOME", "AICLOCK_CLAUDE_HOME", "AICLOCK_CODEX_MODE", "AICLOCK_ADVERTISED_HOST", "AICLOCK_CODEX_EXECUTABLE", "AICLOCK_ANTIGRAVITY_QUOTA_FILE", "AICLOCK_FAKE_RPC", "OPENAI_API_KEY" };
 var savedEnv = envNames.ToDictionary(n => n, Environment.GetEnvironmentVariable);
 foreach (var n in envNames) Environment.SetEnvironmentVariable(n, null);
 const string weeklyJson = "{\"rate_limit\":{\"primary_window\":{\"used_percent\":42,\"limit_window_seconds\":604800,\"reset_at\":2000000000},\"secondary_window\":null}}";
@@ -477,6 +479,101 @@ Add("Device HTTP upload, pairing, display and validation", async () =>
     Check(calls.Count == 6, "Missing request"); await ExpectError(() => device.Display("stock", default), "不支持"); await ExpectError(() => device.Brightness(101, default), "亮度");
     await ExpectError(() => device.ResetTimeFormat(null, "invalid", default), "不支持");
     Check(calls.Count == 6, "Invalid format reached device");
+});
+Add("Antigravity settings restrict paths to data dir, migrate env override and preserve quota", async () =>
+{
+    var s = Store("ag-settings");
+    Check(!s.Current.AntigravityEnabled && s.Current.AntigravityQuotaFile == "antigravity-quota.json", "Unexpected Antigravity defaults");
+    s.Save(s.Current with { AntigravityEnabled = true, AntigravityQuotaFile = "snapshots/ag.json" });
+    var reload = new SettingsStore();
+    Check(reload.Current.AntigravityEnabled && reload.Current.AntigravityQuotaFile == "snapshots/ag.json", "Antigravity settings not persisted");
+    var insideAbs = Path.Combine(s.DataDirectory, "nested", "quota.json");
+    s.Save(s.Current with { AntigravityEnabled = true, AntigravityQuotaFile = insideAbs });
+    Check(s.Current.AntigravityQuotaFile == "nested/quota.json" && Path.GetFullPath(s.EffectiveAntigravityQuotaFile()) == Path.GetFullPath(insideAbs), "Inside data dir path normalization failed");
+
+    var outside = Path.Combine(rootDir, "outside-ag.json");
+    foreach (var bad in new[] { "../outside.json", "sub/../../outside.json", "~/ag.json", outside, "sub/", s.DataDirectory })
+        await ExpectError(() => { s.Save(s.Current with { AntigravityEnabled = true, AntigravityQuotaFile = bad }); return Task.CompletedTask; }, "Antigravity");
+    await ExpectError(() => { s.Save(s.Current with { AntigravityEnabled = false, AntigravityQuotaFile = "../outside.json" }); return Task.CompletedTask; }, "数据目录");
+    await ExpectError(() => { s.Save(s.Current with { AntigravityEnabled = true, AntigravityQuotaFile = "" }); return Task.CompletedTask; }, "快照文件路径");
+
+    // Existing settings without antigravityEnabled migrate to enabled when env var is present.
+    var settingsPath = Path.Combine(s.DataDirectory, "settings.json");
+    var legacyJson = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsPath))!.AsObject();
+    legacyJson.Remove("antigravityEnabled");
+    legacyJson.Remove("antigravityQuotaFile");
+    File.WriteAllText(settingsPath, legacyJson.ToJsonString());
+    Environment.SetEnvironmentVariable("AICLOCK_ANTIGRAVITY_QUOTA_FILE", outside);
+    try
+    {
+        var envMigrated = new SettingsStore();
+        Check(envMigrated.Current.AntigravityEnabled && envMigrated.AntigravityQuotaFileFromEnvironment && envMigrated.EffectiveAntigravityQuotaFile() == outside, "Env migration failed");
+        envMigrated.Save(envMigrated.Current with { AntigravityQuotaFile = "" });
+    }
+    finally { Environment.SetEnvironmentVariable("AICLOCK_ANTIGRAVITY_QUOTA_FILE", null); }
+
+    // Removing the env override must not crash startup even when saved web path was empty.
+    var afterEnvRemoved = new SettingsStore();
+    Check(afterEnvRemoved.Current.AntigravityEnabled && afterEnvRemoved.Current.AntigravityQuotaFile == "", "Startup failed after env removal");
+
+    // Editing Antigravity settings preserves existing Codex quota and adaptive cadence.
+    var quotaStore = Store("ag-preserve-quota");
+    var clock = new TestClock(DateTimeOffset.UtcNow);
+    using var service = new QuotaService(quotaStore, new HttpClient(new FakeHttp((_, _) => Task.FromResult(FakeHttp.Response(200, weeklyJson)))), clock);
+    await service.Refresh(false, default);
+    var fetchedAt = service.Snapshot()["codex"].FetchedAt;
+    quotaStore.Save(quotaStore.Current with { AntigravityEnabled = true, AntigravityQuotaFile = "ag.json" });
+    service.SettingsChanged();
+    Check(service.Snapshot()["codex"].Weekly?.UsedPercent == 42 && service.Snapshot()["codex"].FetchedAt == fetchedAt, "Antigravity edit cleared Codex quota");
+});
+Add("Antigravity quota endpoint handles disabled, valid buckets, unavailable and env override", async () =>
+{
+    var s = Store("ag-read");
+    var disabledResult = await AntigravityQuota.Read(s, default);
+    Check((disabledResult as IStatusCodeHttpResult)?.StatusCode == 404, "Disabled should return 404");
+
+    s.Save(s.Current with { AntigravityEnabled = true, AntigravityQuotaFile = "antigravity-quota.json" });
+    var missingResult = await AntigravityQuota.Read(s, default);
+    Check((missingResult as IStatusCodeHttpResult)?.StatusCode == 503
+        && ((missingResult as IValueHttpResult)?.Value as ProblemDetails)?.Detail?.Contains("/usage") == true, "Missing snapshot should return 503 with guidance");
+
+    var snapshotPath = Path.Combine(s.DataDirectory, "antigravity-quota.json");
+    var validSnapshot = JsonSerializer.Serialize(new
+    {
+        planTier = "Google AI Ultra",
+        capturedAt = "2026-12-02T01:30:00+00:00",
+        quotas = new Dictionary<string, object>
+        {
+            ["gemini-pro"] = new { remainingFraction = 0.72, remainingAmount = (double?)null, resetAt = "2026-12-02T06:00:00+00:00", disabled = false },
+            ["credits"] = new { remainingFraction = (double?)null, remainingAmount = 42.5, resetAt = (string?)null, disabled = false },
+            ["legacy-bucket"] = new { remainingFraction = (double?)null, remainingAmount = (double?)null, resetAt = (string?)null, disabled = true }
+        }
+    });
+    File.WriteAllText(snapshotPath, validSnapshot);
+    var okResult = await AntigravityQuota.Read(s, default);
+    Check((okResult as IStatusCodeHttpResult)?.StatusCode == 200, "Valid snapshot should return 200");
+    var snapshot = (okResult as IValueHttpResult)?.Value as AntigravityQuota.Snapshot;
+    Check(snapshot?.PlanTier == "Google AI Ultra"
+        && snapshot.Quotas["gemini-pro"].UsedPercent == 28
+        && snapshot.Quotas["credits"].UsedPercent == null
+        && snapshot.Quotas["credits"].RemainingAmount == 42.5
+        && snapshot.Quotas["legacy-bucket"].Disabled, "Snapshot payload mismatch");
+
+    // Corrupt or out-of-range snapshot returns 503.
+    File.WriteAllText(snapshotPath, "{\"capturedAt\":\"2026-12-02T01:30:00Z\",\"quotas\":{\"bad\":{\"remainingFraction\":1.5,\"disabled\":false}}}");
+    Check(((await AntigravityQuota.Read(s, default)) as IStatusCodeHttpResult)?.StatusCode == 503, "Invalid fraction accepted");
+
+    // Environment override reads external snapshot outside data dir.
+    var externalPath = Path.Combine(rootDir, "external-ag-snapshot.json");
+    File.WriteAllText(externalPath, validSnapshot);
+    Environment.SetEnvironmentVariable("AICLOCK_ANTIGRAVITY_QUOTA_FILE", externalPath);
+    try
+    {
+        var envResult = await AntigravityQuota.Read(s, default);
+        Check((envResult as IStatusCodeHttpResult)?.StatusCode == 200
+            && ((envResult as IValueHttpResult)?.Value as AntigravityQuota.Snapshot)?.PlanTier == "Google AI Ultra", "Env override failed");
+    }
+    finally { Environment.SetEnvironmentVariable("AICLOCK_ANTIGRAVITY_QUOTA_FILE", null); }
 });
 
 var failed = 0;

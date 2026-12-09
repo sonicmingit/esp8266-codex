@@ -12,6 +12,10 @@ public sealed class SettingsStore
     public bool PortFromEnvironment { get; }
     public string CodexExecutable { get; }
     public bool Docker => Environment.GetEnvironmentVariable("AICLOCK_DOCKER") == "1";
+    public string? EnvironmentAntigravityQuotaFile =>
+        Environment.GetEnvironmentVariable("AICLOCK_ANTIGRAVITY_QUOTA_FILE") is { } path && !string.IsNullOrWhiteSpace(path)
+            ? path.Trim() : null;
+    public bool AntigravityQuotaFileFromEnvironment => EnvironmentAntigravityQuotaFile is not null;
     public BridgeSettings Current { get { lock (gate) return current; } }
 
     public SettingsStore()
@@ -32,6 +36,8 @@ public sealed class SettingsStore
                     CodexManagedHome = current.CodexMode == "managed"
                         ? current.CodexHome : Environment.GetEnvironmentVariable("AICLOCK_MANAGED_CODEX_HOME") ?? Path.Combine(DataDirectory, "codex")
                 };
+            if (!document.RootElement.TryGetProperty("antigravityEnabled", out _) && AntigravityQuotaFileFromEnvironment)
+                current = current with { AntigravityEnabled = true };
         }
         catch (FileNotFoundException) { current = new(); }
         catch (JsonException) { throw new BridgeException("settings.json 格式错误，请修复配置文件后重启。"); }
@@ -46,9 +52,10 @@ public sealed class SettingsStore
             CodexManagedHome = Environment.GetEnvironmentVariable("AICLOCK_MANAGED_CODEX_HOME") ?? Path.Combine(DataDirectory, "codex"),
             ClaudeHome = Environment.GetEnvironmentVariable("AICLOCK_CLAUDE_HOME") ?? current.ClaudeHome,
             CodexMode = Environment.GetEnvironmentVariable("AICLOCK_CODEX_MODE") ?? current.CodexMode,
-            AdvertisedHost = Environment.GetEnvironmentVariable("AICLOCK_ADVERTISED_HOST") ?? ""
+            AdvertisedHost = Environment.GetEnvironmentVariable("AICLOCK_ADVERTISED_HOST") ?? "",
+            AntigravityEnabled = AntigravityQuotaFileFromEnvironment || current.AntigravityEnabled
         };
-        Validate(current);
+        Validate(current, DataDirectory, requireAntigravityPath: false);
         var port = Environment.GetEnvironmentVariable("AICLOCK_PORT");
         PortFromEnvironment = !string.IsNullOrEmpty(port);
         if (PortFromEnvironment && (!int.TryParse(port, out var n) || n is < 1 or > 65535))
@@ -57,9 +64,29 @@ public sealed class SettingsStore
         CodexExecutable = Environment.GetEnvironmentVariable("AICLOCK_CODEX_EXECUTABLE") ?? "codex";
     }
 
+    public string EffectiveAntigravityQuotaFile(BridgeSettings? settings = null)
+    {
+        if (EnvironmentAntigravityQuotaFile is { } envPath)
+            return envPath;
+        var configured = (settings ?? Current).AntigravityQuotaFile;
+        return string.IsNullOrWhiteSpace(configured)
+            ? ""
+            : ResolveAntigravityQuotaPath(DataDirectory, configured);
+    }
+
     public void Save(BridgeSettings settings)
     {
-        Validate(settings);
+        Validate(settings, DataDirectory, requireAntigravityPath: !AntigravityQuotaFileFromEnvironment);
+        if (!string.IsNullOrWhiteSpace(settings.AntigravityQuotaFile))
+        {
+            var resolved = ResolveAntigravityQuotaPath(DataDirectory, settings.AntigravityQuotaFile);
+            var relative = Path.GetRelativePath(Path.GetFullPath(DataDirectory), resolved).Replace('\\', '/');
+            settings = settings with { AntigravityQuotaFile = relative };
+        }
+        else
+        {
+            settings = settings with { AntigravityQuotaFile = "" };
+        }
         lock (gate)
         {
             AtomicWrite(Path.Combine(DataDirectory, "settings.json"), settings);
@@ -74,9 +101,10 @@ public sealed class SettingsStore
         File.Move(temp, path, true);
     }
 
-    public static void Validate(BridgeSettings s)
+    public static void Validate(BridgeSettings s, string? dataDirectory = null, bool requireAntigravityPath = true)
     {
         if (s.DeviceHost == null || s.AdvertisedHost == null || s.Devices == null) throw new BridgeException("设备与服务地址不能为 null，未设置时请留空。");
+        if (s.AntigravityQuotaFile == null) throw new BridgeException("Antigravity 快照文件路径不能为 null，未设置时请留空。");
         if (s.Port is < 1 or > 65535) throw new BridgeException("端口必须是 1～65535。");
         if (s.RefreshSeconds is < 60 or > 86400) throw new BridgeException("刷新间隔必须在 1～1440 分钟之间。");
         if (s.MinRefreshSeconds is < 60 or > 86400 || s.MaxRefreshSeconds is < 60 or > 86400)
@@ -119,6 +147,50 @@ public sealed class SettingsStore
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(s.CodexManagedHome)), pathComparison))
             throw new BridgeException("只读与自动续期模式必须使用不同的 Codex 凭据目录。");
         if (!string.IsNullOrEmpty(s.AdvertisedHost)) ValidateHost(s.AdvertisedHost);
+        if (s.AntigravityEnabled && requireAntigravityPath && string.IsNullOrWhiteSpace(s.AntigravityQuotaFile))
+            throw new BridgeException("启用 Antigravity 套餐额度时，请填写数据目录内的快照文件路径。");
+        if (!string.IsNullOrWhiteSpace(s.AntigravityQuotaFile))
+            ResolveAntigravityQuotaPath(dataDirectory ?? AppContext.BaseDirectory, s.AntigravityQuotaFile);
+    }
+
+    public static string ResolveAntigravityQuotaPath(string dataDirectory, string configuredPath)
+    {
+        if (configuredPath is null)
+            throw new BridgeException("Antigravity 快照文件路径不能为 null，未设置时请留空。");
+        var trimmed = configuredPath.Trim();
+        if (trimmed.Length == 0)
+            return "";
+        if (trimmed.Length > 260 || trimmed.Any(char.IsControl) || trimmed.StartsWith('~'))
+            throw new BridgeException("Antigravity 快照文件路径无效，请填写数据目录内的文件路径。");
+        if (trimmed.EndsWith('/') || trimmed.EndsWith('\\'))
+            throw new BridgeException("Antigravity 快照路径必须指向具体文件，不能是目录。");
+
+        var dataRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory));
+        string candidate;
+        if (Path.IsPathFullyQualified(trimmed))
+            candidate = Path.GetFullPath(trimmed);
+        else if (!Path.IsPathRooted(trimmed))
+            candidate = Path.GetFullPath(Path.Combine(dataRoot, trimmed));
+        else
+            throw new BridgeException("Antigravity 快照文件路径必须位于数据目录内。");
+
+        if (!IsPathInsideDirectory(dataRoot, candidate))
+            throw new BridgeException("Antigravity 快照文件路径必须位于数据目录内，不能使用越级路径。");
+        if (Directory.Exists(candidate))
+            throw new BridgeException("Antigravity 快照路径必须指向具体文件，不能是目录。");
+
+        return candidate;
+    }
+
+    public static bool IsPathInsideDirectory(string directory, string path)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var normalizedDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        var normalizedPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if (string.Equals(normalizedDir, normalizedPath, comparison))
+            return false;
+        var prefix = normalizedDir + Path.DirectorySeparatorChar;
+        return normalizedPath.StartsWith(prefix, comparison);
     }
 
     public static Uri ValidateHost(string host)

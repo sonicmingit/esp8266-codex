@@ -1,13 +1,13 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const state = { usage: null, settings: null, runtime: null, pets: [], selected: null, page: 0, total: 0, petLoaded: false, deviceTargetId: '', deviceStatuses: {}, deviceInfos: {} };
+const state = { usage: null, antigravity: null, settings: null, runtime: null, pets: [], selected: null, page: 0, total: 0, petLoaded: false, deviceTargetId: '', deviceStatuses: {}, deviceInfos: {} };
 const escapeHtml = value => { const node = document.createElement('span'); node.textContent = String(value ?? ''); return node.innerHTML; };
-let toastTimer, previewSequence = 0, petSearchSequence = 0, polling = false, loginRefreshedAt = sessionStorage.getItem('codex-login-refreshed-at'), codexLoginCode = '';
+let toastTimer, previewSequence = 0, petSearchSequence = 0, polling = false, antigravityPolling = false, loginRefreshedAt = sessionStorage.getItem('codex-login-refreshed-at'), codexLoginCode = '';
 let messageFormLoaded = false, messagePolling = false, messageSending = false, messagesState = null;
 function toast(message, error = false) { clearTimeout(toastTimer); $('toast').textContent = message; $('toast').className = `toast${error ? ' error' : ''}`; $('toast').hidden = false; toastTimer = setTimeout(() => $('toast').hidden = true, error ? 9000 : 5000); }
 async function api(path, body) {
   const response = await fetch(path, { cache: 'no-store', ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
-  const data = await response.json(); if (!response.ok) throw new Error(data.error || `请求失败（${response.status}）`); return data;
+  const data = await response.json(); if (!response.ok) throw new Error(data.error || data.detail || `请求失败（${response.status}）`); return data;
 }
 async function action(button, task, success) {
   if (button.disabled) return; const label = button.textContent; button.disabled = true; button.textContent = '处理中…';
@@ -46,13 +46,156 @@ function renderUsage() {
   }).join('');
   document.querySelectorAll('[data-configure]').forEach(button => button.onclick = () => view('settings'));
 }
+function formatPercent(value) { return Number(value).toFixed(1).replace(/\.0$/, ''); }
+function formatAmount(value) { return Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 }); }
+function formatDateTime(ms) { return new Date(ms).toLocaleString('zh-CN', { hour12: false }); }
+function countdownMs(targetMs) {
+  const minutes = Math.max(0, Math.ceil((targetMs - Date.now()) / 60000));
+  if (!minutes) return '已到重置时间';
+  if (minutes >= 1440) return `${Math.floor(minutes / 1440)} 天 ${Math.floor(minutes % 1440 / 60)} 小时后重置`;
+  return `${minutes >= 60 ? `${Math.floor(minutes / 60)} 小时 ` : ''}${minutes % 60} 分钟后重置`;
+}
+function relativeAge(capturedMs) {
+  if (!Number.isFinite(capturedMs)) return '';
+  const minutes = Math.max(0, Math.floor((Date.now() - capturedMs) / 60000));
+  if (minutes < 1) return '刚刚';
+  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} 小时前`;
+  return `${Math.floor(minutes / 1440)} 天前`;
+}
+function openAntigravitySettings() {
+  view('settings');
+  const section = $('antigravity-settings');
+  const guide = $('antigravity-guide');
+  if (guide) guide.open = true;
+  if (section) {
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    section.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+  }
+}
+function renderAntigravityBucket(bucketId, quota) {
+  const disabled = Boolean(quota.disabled);
+  const hasFraction = typeof quota.remainingFraction === 'number' && Number.isFinite(quota.remainingFraction);
+  const hasAmount = typeof quota.remainingAmount === 'number' && Number.isFinite(quota.remainingAmount);
+  const remainingPercent = hasFraction ? Math.max(0, Math.min(100, quota.remainingFraction * 100)) : null;
+  const usedPercent = typeof quota.usedPercent === 'number' && Number.isFinite(quota.usedPercent)
+    ? Math.max(0, Math.min(100, quota.usedPercent))
+    : hasFraction ? Math.max(0, Math.min(100, (1 - quota.remainingFraction) * 100)) : null;
+  const resetMs = quota.resetAt ? Date.parse(quota.resetAt) : Number.NaN;
+  const hasReset = Number.isFinite(resetMs);
+  const resetPassed = hasReset && resetMs <= Date.now();
+  const resetText = hasReset
+    ? resetPassed ? `已过重置时间（${formatDateTime(resetMs)}），等待 CLI 刷新` : `${countdownMs(resetMs)} · ${formatDateTime(resetMs)}`
+    : disabled ? '无重置计划' : '重置时间未知';
+  const headRight = disabled
+    ? '<span class="badge stale">已停用</span>'
+    : hasFraction
+      ? `<span class="ag-bucket-remaining">剩余<strong>${formatPercent(remainingPercent)}%</strong></span>`
+      : hasAmount
+        ? `<span class="ag-bucket-remaining">剩余<strong>${escapeHtml(formatAmount(quota.remainingAmount))}</strong></span>`
+        : '<span class="badge">余量未知</span>';
+  let metrics = '';
+  if (disabled) {
+    const extras = [];
+    if (hasFraction) extras.push(`快照剩余 ${formatPercent(remainingPercent)}%`);
+    if (hasAmount) extras.push(`数量 ${formatAmount(quota.remainingAmount)}`);
+    metrics = `<div class="ag-bucket-metrics"><span>该额度窗口当前已停用</span>${extras.length ? `<span>${escapeHtml(extras.join(' · '))}</span>` : ''}</div>`;
+  } else if (hasFraction) {
+    const rightMetric = hasAmount ? `剩余数量 ${formatAmount(quota.remainingAmount)}` : `剩余 ${formatPercent(remainingPercent)}%`;
+    metrics = `<div class="ag-bucket-metrics"><span>已用 ${formatPercent(usedPercent)}%</span><span>${escapeHtml(rightMetric)}</span></div><progress value="${usedPercent}" max="100" aria-label="${escapeHtml(bucketId)} 已用额度"></progress>`;
+  } else if (hasAmount) {
+    metrics = `<div class="ag-bucket-metrics"><span>未提供比例数据</span><span>剩余数量 ${escapeHtml(formatAmount(quota.remainingAmount))}</span></div>`;
+  } else {
+    metrics = '<div class="ag-bucket-metrics"><span>未返回剩余额度数据</span></div>';
+  }
+  return `<div class="ag-bucket${disabled ? ' is-disabled' : ''}"><div class="ag-bucket-head"><strong class="ag-bucket-id">${escapeHtml(bucketId)}</strong>${headRight}</div>${metrics}<p class="window-reset">${escapeHtml(resetText)}</p></div>`;
+}
+function renderAntigravity() {
+  const host = $('antigravity-card-host');
+  if (!host) return;
+  const entry = state.antigravity;
+  const sourceLabel = state.runtime?.antigravityQuotaFileFromEnvironment ? '环境变量快照' : '本地快照文件';
+  if (!entry) {
+    host.setAttribute('aria-busy', 'true');
+    return;
+  }
+  host.setAttribute('aria-busy', 'false');
+  const mark = '<span class="provider-mark" aria-hidden="true">✦</span>';
+  if (entry.status === 'disabled') {
+    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge">未启用</span></div><div class="empty-state"><strong>按需开启。</strong><p class="subtle">在基础设置中启用 Antigravity 套餐额度，并按说明配置 CLI 状态栏快照文件。</p><button class="text-button" data-configure-ag>前往设置 →</button></div></article>`;
+  } else if (entry.status === 'unconfigured') {
+    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge stale">未配置</span></div><div class="empty-state"><strong>尚未配置快照路径。</strong><p class="subtle">在基础设置填写数据目录内的快照文件路径，或通过 AICLOCK_ANTIGRAVITY_QUOTA_FILE 环境变量指定。</p><button class="text-button" data-configure-ag>前往设置 →</button></div></article>`;
+  } else if (!entry.data) {
+    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge stale">暂不可用</span></div><p class="quota-error">${escapeHtml(entry.error || '暂时无法读取 Antigravity 套餐额度。')}</p><div class="ag-unavailable-body"><p class="subtle">确认 Antigravity CLI 已配置状态栏导出脚本，并在 agy 中运行 /usage 生成快照文件。</p><button class="text-button" data-configure-ag>查看配置与导出步骤 →</button></div><div class="quota-foot"><span>采集时间 尚无</span><span>来源 · ${escapeHtml(sourceLabel)}</span></div></article>`;
+  } else {
+    const snapshot = entry.data;
+    const entries = Object.entries(snapshot.quotas ?? {}).sort(([idA, a], [idB, b]) => {
+      if (Boolean(a.disabled) !== Boolean(b.disabled)) return a.disabled ? 1 : -1;
+      return idA.localeCompare(idB);
+    });
+    const activeEntries = entries.filter(([, q]) => !q.disabled);
+    const disabledCount = entries.length - activeEntries.length;
+    const fractions = activeEntries
+      .map(([, q]) => q.remainingFraction)
+      .filter(value => typeof value === 'number' && Number.isFinite(value));
+    const minRemaining = fractions.length ? Math.max(0, Math.min(100, Math.min(...fractions) * 100)) : null;
+    const capturedMs = snapshot.capturedAt ? Date.parse(snapshot.capturedAt) : Number.NaN;
+    const anyResetPassed = activeEntries.some(([, q]) => q.resetAt && Number.isFinite(Date.parse(q.resetAt)) && Date.parse(q.resetAt) <= Date.now());
+    const staleCapture = Number.isFinite(capturedMs) && (Date.now() - capturedMs > 24 * 3600 * 1000);
+    const isUnavailable = entry.status === 'unavailable';
+    const isStale = isUnavailable || anyResetPassed || staleCapture;
+    const badgeText = isUnavailable ? '读取失败' : anyResetPassed ? '待 CLI 刷新' : staleCapture ? '快照较旧' : '已采集';
+    const planText = snapshot.planTier ? `套餐 · ${snapshot.planTier}` : '未返回套餐档位';
+    const countSummary = disabledCount > 0 ? `共 ${entries.length} 个窗口 · ${disabledCount} 个已停用` : `共 ${entries.length} 个额度窗口`;
+    const summaryNumber = minRemaining !== null
+      ? `<div class="quota-value"><strong class="quota-number">${formatPercent(minRemaining)}<span>%</span></strong><span class="quota-label">${activeEntries.length > 1 ? '当前最低窗口剩余' : '当前窗口剩余'}</span></div>`
+      : `<div class="quota-value"><strong class="quota-number">—</strong><span class="quota-label">${activeEntries.length ? '按各窗口查看余量' : '所有额度窗口均已停用'}</span></div>`;
+    const age = relativeAge(capturedMs);
+    const captureText = Number.isFinite(capturedMs) ? `${formatDateTime(capturedMs)}${age ? `（${age}）` : ''}` : '未知';
+    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2><span class="plan-pill">${escapeHtml(planText)}</span></div><span class="badge${isStale ? ' stale' : ''}">${badgeText}</span></div><div class="ag-summary">${summaryNumber}<div class="ag-summary-stats"><span>${escapeHtml(countSummary)}</span></div></div>${isUnavailable ? `<p class="quota-error">${escapeHtml(entry.error)} 显示的是上次读取到的快照。</p>` : ''}<div class="ag-buckets">${entries.map(([id, quota]) => renderAntigravityBucket(id, quota)).join('')}</div><div class="quota-foot"><span>采集时间 ${escapeHtml(captureText)}</span><span>来源 · ${escapeHtml(sourceLabel)}</span></div></article>`;
+  }
+  host.querySelectorAll('[data-configure-ag]').forEach(button => button.onclick = openAntigravitySettings);
+}
+async function loadAntigravity() {
+  if (antigravityPolling) return;
+  antigravityPolling = true;
+  try {
+    const response = await fetch('/api/usage/antigravity', { cache: 'no-store' });
+    let data = null;
+    try { data = await response.json(); } catch { data = null; }
+    if (response.ok && data) {
+      state.antigravity = { status: 'ok', data, error: '' };
+    } else if (response.status === 404 && (data?.disabled || state.settings?.antigravityEnabled === false)) {
+      state.antigravity = { status: 'disabled', data: null, error: data?.error || '未启用 Antigravity 套餐额度。' };
+    } else if (response.status === 404) {
+      state.antigravity = { status: 'unconfigured', data: null, error: data?.error || '未配置 Antigravity 套餐额度文件。' };
+    } else {
+      const previous = state.antigravity?.data ?? null;
+      state.antigravity = {
+        status: 'unavailable',
+        data: previous,
+        error: data?.detail || data?.error || `暂时无法读取 Antigravity 套餐额度（HTTP ${response.status}）。`
+      };
+    }
+  } catch {
+    const previous = state.antigravity?.data ?? null;
+    state.antigravity = {
+      status: 'unavailable',
+      data: previous,
+      error: '服务连接中断，暂时无法读取 Antigravity 套餐额度。'
+    };
+  } finally {
+    antigravityPolling = false;
+    renderAntigravity();
+  }
+}
 async function loadUsage() {
   if (polling) return; polling = true;
   try { state.usage = await api('/api/usage'); renderUsage(); $('connection').textContent = '服务已连接'; $('connection').className = 'connection online'; }
   catch (error) { $('connection').textContent = '服务连接中断'; $('connection').className = 'connection error'; if (state.usage) { Object.values(state.usage).forEach(data => data.stale = true); renderUsage(); } }
   finally { polling = false; }
 }
-$('refresh').onclick = () => action($('refresh'), async () => { state.usage = await api('/api/usage/refresh', {}); renderUsage(); }, '查询完成。频繁点击会沿用缓存，接口限流时自动退避。');
+$('refresh').onclick = () => action($('refresh'), async () => { state.usage = await api('/api/usage/refresh', {}); renderUsage(); await loadAntigravity(); }, '查询完成。频繁点击会沿用缓存，接口限流时自动退避。');
 function updateModeHint() {
   const managed = $('codex-mode').value === 'managed';
   $('codex-readonly-fields').hidden = managed; $('codex-managed-fields').hidden = !managed;
@@ -212,10 +355,95 @@ function updateRefreshFields() {
 $('adaptive-refresh-enabled').onchange = updateRefreshFields;
 $('min-refresh-minutes').oninput = updateRefreshFields;
 $('max-refresh-minutes').oninput = updateRefreshFields;
+function normalizeSlashes(value) { return String(value ?? '').replace(/\\/g, '/').replace(/\/+$/, ''); }
+function validateAntigravityPathInput() {
+  const input = $('antigravity-quota-file');
+  if (input.disabled) { input.setCustomValidity(''); return; }
+  const raw = input.value.trim();
+  const enabled = $('antigravity-enabled').checked;
+  input.required = enabled;
+  if (!raw) { input.setCustomValidity(''); return; }
+  if (raw.startsWith('~')) { input.setCustomValidity('不能使用 ~，请填写数据目录内的相对路径。'); return; }
+  if (raw.endsWith('/') || raw.endsWith('\\')) { input.setCustomValidity('请填写具体快照文件名，不能以目录分隔符结尾。'); return; }
+  const dataDir = state.runtime?.dataDir ?? '';
+  const isAbsolute = /^([a-zA-Z]:[\\/]|\\\\|\/)/.test(raw);
+  if (isAbsolute) {
+    if (dataDir) {
+      const normDir = normalizeSlashes(dataDir);
+      const normRaw = normalizeSlashes(raw);
+      const windowsPath = /^([a-zA-Z]:|\/\/)/.test(normDir);
+      const dirPrefix = (windowsPath ? normDir.toLowerCase() : normDir) + '/';
+      const candidate = windowsPath ? normRaw.toLowerCase() : normRaw;
+      if (!candidate.startsWith(dirPrefix) || candidate.slice(dirPrefix.length).split('/').includes('..')) {
+        input.setCustomValidity('文件路径必须位于服务数据目录内。'); return;
+      }
+    }
+  } else if (raw.split(/[\\/]/).includes('..')) {
+    input.setCustomValidity('文件路径不能包含 .. 越级目录。'); return;
+  }
+  input.setCustomValidity('');
+}
+function antigravityGuideSnapshotPath() {
+  const runtime = state.runtime ?? {};
+  if (runtime.antigravityQuotaFileFromEnvironment && runtime.antigravityQuotaFile) return runtime.antigravityQuotaFile;
+  const raw = $('antigravity-quota-file').value.trim() || 'antigravity-quota.json';
+  const dataDir = runtime.dataDir || '/data';
+  const normDir = normalizeSlashes(dataDir);
+  if (runtime.docker) {
+    let relative = raw.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (normDir && normalizeSlashes(raw).startsWith(normDir + '/')) relative = normalizeSlashes(raw).slice(normDir.length + 1);
+    return `/path/to/aiclock-data/${relative}`;
+  }
+  if (/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(raw)) return raw;
+  const sep = dataDir.includes('\\') ? '\\' : '/';
+  return `${dataDir.replace(/[\\/]+$/, '')}${sep}${raw.replace(/[\\/]/g, sep)}`;
+}
+function updateAntigravitySettingsFields(openGuideIfEnabled = false) {
+  const runtime = state.runtime ?? {};
+  const fromEnv = Boolean(runtime.antigravityQuotaFileFromEnvironment);
+  const enabled = $('antigravity-enabled').checked;
+  const input = $('antigravity-quota-file');
+  input.disabled = fromEnv;
+  validateAntigravityPathInput();
+  const dataDir = runtime.dataDir || '/data';
+  if (fromEnv) {
+    $('antigravity-path-hint').textContent = `当前由 AICLOCK_ANTIGRAVITY_QUOTA_FILE 指定，环境变量优先于网页设置。`;
+  } else {
+    const raw = input.value.trim() || 'antigravity-quota.json';
+    const preview = /^([a-zA-Z]:[\\/]|\\\\|\/)/.test(raw) ? raw : `${dataDir.replace(/[\\/]+$/, '')}${dataDir.includes('\\') ? '\\' : '/'}${raw}`;
+    $('antigravity-path-hint').textContent = `仅限数据目录（${dataDir}）内的文件路径；当前解析为 ${preview}。`;
+  }
+  const snippetPath = antigravityGuideSnapshotPath();
+  $('antigravity-guide-snippet').textContent = JSON.stringify({
+    statusLine: {
+      type: 'command',
+      command: `python3 /path/to/export-antigravity-quota.py ${snippetPath}`,
+      stack_with_default: true
+    }
+  }, null, 2);
+  $('antigravity-guide-note').textContent = runtime.docker
+    ? 'Docker 部署时，请把快照输出到宿主机的 AICLOCK_DATA_PATH 目录（容器内挂载为 /data）。也可在 .env 中设置 AICLOCK_ANTIGRAVITY_QUOTA_FILE 覆盖网页路径。'
+    : '原生运行时，请提前确保快照父目录存在且服务进程可读。若需读取数据目录外的快照，可通过环境变量 AICLOCK_ANTIGRAVITY_QUOTA_FILE 指定。';
+  if (openGuideIfEnabled && enabled) $('antigravity-guide').open = true;
+}
+$('antigravity-enabled').onchange = () => updateAntigravitySettingsFields(true);
+$('antigravity-quota-file').oninput = () => updateAntigravitySettingsFields(false);
+$('antigravity-copy-snippet').onclick = async () => {
+  const text = $('antigravity-guide-snippet').textContent;
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('当前浏览器环境不支持自动复制，请手动选中上方配置片段复制。');
+    await navigator.clipboard.writeText(text);
+    toast('Antigravity 导出配置片段已复制。');
+  } catch (error) {
+    toast(error.message || '复制失败，请手动选中上方配置片段复制。', true);
+  }
+};
 async function loadSettings() {
   const data = await api('/api/settings'); state.settings = data.settings; state.runtime = data.runtime; const s = data.settings;
   $('advertised-host').value = s.advertisedHost; $('port').value = data.runtime.portFromEnvironment || data.runtime.docker ? data.runtime.port : s.port;
   $('refresh-minutes').value = Number((s.refreshSeconds / 60).toFixed(2)); $('codex-enabled').checked = s.codexEnabled; $('claude-enabled').checked = s.claudeEnabled;
+  $('antigravity-enabled').checked = Boolean(s.antigravityEnabled);
+  $('antigravity-quota-file').value = data.runtime.antigravityQuotaFileFromEnvironment ? data.runtime.antigravityQuotaFile : (s.antigravityQuotaFile ?? '');
   $('adaptive-refresh-enabled').checked = s.adaptiveRefreshEnabled;
   $('min-refresh-minutes').value = Number((s.minRefreshSeconds / 60).toFixed(2));
   $('max-refresh-minutes').value = Number((s.maxRefreshSeconds / 60).toFixed(2));
@@ -226,7 +454,8 @@ async function loadSettings() {
   $('port').disabled = data.runtime.portFromEnvironment || data.runtime.docker;
   $('port-hint').textContent = data.runtime.docker ? `容器内部监听 ${data.runtime.port}。对外端口在 Compose 的 AICLOCK_HOST_PORT 中修改，然后重新创建容器。`
     : data.runtime.portFromEnvironment ? `当前由 AICLOCK_PORT 指定监听 ${data.runtime.port}，环境变量优先于网页设置。` : `当前监听 ${data.runtime.port}。修改端口后重启服务，并同步设备可访问的服务地址。`;
-  updateModeHint(); renderDevices();
+  updateModeHint(); updateAntigravitySettingsFields(false); renderDevices();
+  if (state.antigravity) renderAntigravity();
 }
 $('codex-mode').onchange = updateModeHint;
 $('codex-login-start').onclick = startCodexLogin;
@@ -245,10 +474,13 @@ $('settings-form').onsubmit = event => { event.preventDefault(); action($('save-
     refreshSeconds: Math.round(Number($('refresh-minutes').value) * 60), adaptiveRefreshEnabled: $('adaptive-refresh-enabled').checked,
     minRefreshSeconds: Math.round(Number($('min-refresh-minutes').value) * 60), maxRefreshSeconds: Math.round(Number($('max-refresh-minutes').value) * 60),
     refreshUnchangedThreshold: Number($('refresh-unchanged-threshold').value),
-    codexEnabled: $('codex-enabled').checked, claudeEnabled: $('claude-enabled').checked, codexMode: $('codex-mode').value,
-    codexHome: $('codex-home').value.trim(), codexManagedHome: $('codex-managed-home').value.trim(), claudeHome: $('claude-home').value.trim(), messageSchedule: messagesState?.schedule ?? state.settings.messageSchedule
+    codexEnabled: $('codex-enabled').checked, claudeEnabled: $('claude-enabled').checked, antigravityEnabled: $('antigravity-enabled').checked, codexMode: $('codex-mode').value,
+    codexHome: $('codex-home').value.trim(), codexManagedHome: $('codex-managed-home').value.trim(), claudeHome: $('claude-home').value.trim(),
+    antigravityQuotaFile: $('antigravity-quota-file').disabled ? (state.settings.antigravityQuotaFile ?? '') : $('antigravity-quota-file').value.trim(),
+    messageSchedule: messagesState?.schedule ?? state.settings.messageSchedule
   });
-  await loadSettings(); await loadUsage(); await loadMessages(); toast(result.restartRequired ? '设置已保存。监听端口需重启服务后生效，请同步更新设备服务地址。' : '设置已保存，后台将按刷新间隔查询。');
+  state.antigravity = null;
+  await loadSettings(); await loadUsage(); await loadAntigravity(); await loadMessages(); toast(result.restartRequired ? '设置已保存。监听端口需重启服务后生效，请同步更新设备服务地址。' : '设置已保存，后台将按刷新间隔查询。');
 }); };
 function selectedDeviceId() { if (!state.deviceTargetId) throw new Error('请先添加并选择一台小屏幕。'); return state.deviceTargetId; }
 $('device-add-form').onsubmit = event => { event.preventDefault(); action($('add-device'), async () => {
@@ -371,6 +603,7 @@ $('message-send').onclick = () => action($('message-send'), async () => {
     toast('消息已完成，回复与发送后的窗口显示在最近结果。');
   } finally { messageSending = false; await loadMessages(); await loadUsage(); }
 }).finally(() => { if (messagesState) $('message-send').disabled = messagesState.running || !messagesState.canSend || !messagesState.schedule.model; });
-Promise.all([loadSettings(), loadUsage(), loadMessages()]).catch(error => toast(error.message, true));
+Promise.all([loadSettings(), loadUsage(), loadAntigravity(), loadMessages()]).catch(error => toast(error.message, true));
 setInterval(loadUsage, 5000);
+setInterval(loadAntigravity, 5000);
 setInterval(loadMessages, 5000);

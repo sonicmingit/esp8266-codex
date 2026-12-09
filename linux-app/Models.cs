@@ -11,11 +11,13 @@ public sealed record BridgeSettings
     public string AdvertisedHost { get; init; } = "";
     public bool CodexEnabled { get; init; } = true;
     public bool ClaudeEnabled { get; init; }
+    public bool AntigravityEnabled { get; init; }
     public string CodexMode { get; init; } = "readonly";
     // Legacy readonly path is retained as CodexHome so existing settings migrate cleanly.
     public string CodexHome { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
     public string CodexManagedHome { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".aiclock", "codex");
     public string ClaudeHome { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+    public string AntigravityQuotaFile { get; init; } = "antigravity-quota.json";
     public int RefreshSeconds { get; init; } = 120;
     public bool AdaptiveRefreshEnabled { get; init; } = true;
     public int MinRefreshSeconds { get; init; } = 60;
