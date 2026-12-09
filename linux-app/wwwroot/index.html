@@ -2,7 +2,8 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f3eb"><title>AIClock · 小屏幕控制台</title>
+  <meta name="description" content="AIClock 小屏幕控制台，管理 Codex、Claude 与 Antigravity 额度查询、定时消息、宠物动画与局域网小屏幕设备。">
+  <meta name="theme-color" content="#f4f3eb"><title>AIClock 小屏幕控制台</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
@@ -10,31 +11,44 @@
   <div class="shell">
     <header class="masthead">
       <a class="brand" href="/"><img src="/icon.svg" alt="" width="44" height="44"><span>AIClock<small>小屏幕控制台</small></span></a>
-      <div class="service-status"><span class="service-mode" id="service-mode" aria-live="polite">Codex 模式 · 加载中</span><span class="connection" id="connection">正在连接服务</span></div>
+      <div class="service-status"><span class="service-mode" id="service-mode" aria-live="polite">Codex 模式：加载中</span><span class="connection" id="connection">正在连接服务</span></div>
     </header>
     <nav class="navigation" aria-label="主导航">
       <button class="active" data-view="overview" aria-current="page">额度概览</button>
       <button data-view="messages">定时消息</button><button data-view="pets">选择宠物</button><button data-view="settings">基础设置</button>
-      <span class="edition">LINUX BRIDGE / 01</span>
+      <span class="edition">Linux Bridge 01</span>
     </nav>
     <main>
       <section id="overview" class="view">
-        <div class="section-title"><div><p class="eyebrow">留一点余量，继续创造</p><h1>下一次灵感，还有多少空间。</h1><p class="subtle">账户额度会在后台定时查询，小屏幕与这里共享同一份数据。</p></div><button id="refresh" class="button primary">刷新额度 <span aria-hidden="true">↻</span></button></div>
-        <div class="quota-grid" id="quota-cards" aria-live="polite" aria-busy="true"><article class="quota-card"><h2>Codex</h2><p class="subtle">正在获取额度…</p></article><article class="quota-card"><h2>Claude</h2><p class="subtle">正在获取额度…</p></article></div>
-        <div id="antigravity-card-host" class="antigravity-host" aria-live="polite" aria-busy="true"><article class="quota-card antigravity"><div class="quota-head"><div class="provider-name"><span class="provider-mark" aria-hidden="true">✦</span><h2>Antigravity</h2></div><span class="badge">读取中</span></div><div class="ag-skeleton-grid" aria-hidden="true"><div class="ag-skeleton-card"></div><div class="ag-skeleton-card"></div></div></article></div>
-        <aside class="overview-note"><span class="note-symbol" aria-hidden="true">i</span><div><strong>Codex 没有运行，也能查额度。</strong><p>服务独立查询 Codex 与 Claude 额度；Antigravity 支持账号登录 / Refresh Token 直连自动续期，或读取 CLI 快照文件。</p></div><button class="text-button" data-view="settings">配置数据来源 →</button></aside>
+        <div class="section-title">
+          <div>
+            <h1>额度概览</h1>
+            <p class="subtle">仅展示已启用的订阅来源，后台定时刷新并与小屏幕共享同一份数据。</p>
+          </div>
+          <div class="section-actions">
+            <button class="text-button" type="button" data-view="settings">管理数据源</button>
+            <button id="refresh" class="button primary" type="button">刷新额度</button>
+          </div>
+        </div>
+        <div class="quota-grid" id="quota-cards" data-count="2" aria-live="polite" aria-busy="true">
+          <article class="quota-card">
+            <div class="quota-head"><div class="provider-name"><span class="provider-mark" aria-hidden="true">C</span><h2>正在加载额度模块</h2></div><span class="badge">读取中</span></div>
+            <div class="skeleton-stack" aria-hidden="true"><div class="skeleton-bar skeleton-bar--lg"></div><div class="skeleton-bar"></div><div class="skeleton-bar skeleton-bar--sm"></div></div>
+          </article>
+        </div>
+        <aside class="overview-note"><span class="note-symbol" aria-hidden="true">i</span><div><strong id="overview-note-title">后台独立查询额度，小屏幕实时同步。</strong><p id="overview-note-body">默认隐藏未启用的数据来源，可在基础设置中按需开启 Codex、Claude 或 Antigravity。</p></div><button class="text-button" type="button" data-view="settings">配置数据来源</button></aside>
       </section>
       <section id="messages" class="view" hidden>
-        <div class="section-title"><div><p class="eyebrow">安排一次简单的对话</p><h1>到点发送，留下回复。</h1><p class="subtle">使用 Codex 订阅账号发送消息，并查询发送后的额度窗口。</p></div><span class="badge" id="message-plan-status">正在加载</span></div>
+        <div class="section-title"><div><h1>定时消息</h1><p class="subtle">使用 Codex 订阅账号发送消息，并查询发送后的额度窗口。</p></div><span class="badge" id="message-plan-status">正在加载</span></div>
         <aside class="overview-note"><span class="note-symbol" aria-hidden="true">i</span><div><strong>一次真实请求会消耗少量订阅额度。</strong><p>是否开始新的 5 小时窗口，以服务端返回的时间为准。已有窗口仍按原定时间重置。</p></div></aside>
         <div class="message-layout">
           <form id="message-form" class="panel message-editor">
-            <div class="panel-title"><span class="section-number">01</span><h2>发送计划</h2></div>
+            <div class="panel-title"><h2>发送计划</h2></div>
             <label class="checkbox-label"><input id="message-enabled" type="checkbox">每天定时发送一条消息</label>
             <label>每日发送时间<input id="message-time" type="time" value="08:00" required><small id="message-timezone">按服务时区执行</small></label>
             <label>模型<select id="message-model"><option value="">请加载账号可用模型</option></select></label>
             <p id="message-availability" class="hint" role="status"></p>
-            <button class="text-button" id="message-configure" data-view="settings" type="button" hidden>配置 Codex →</button>
+            <button class="text-button" id="message-configure" type="button" hidden>配置 Codex</button>
             <button id="message-models" class="button" type="button">加载可用模型</button>
             <p id="message-model-error" class="hint" role="status"></p>
             <label>简单消息<textarea id="message-text" rows="3" maxlength="1000" required>只回复 OK。</textarea><small>最多 1000 字符。每次创建独立会话，不携带之前的对话。</small></label>
@@ -43,20 +57,20 @@
             <div class="message-actions"><button id="message-save" class="button primary" type="submit">保存计划</button><button id="message-send" class="button" type="button" disabled>立即发送已保存消息</button></div>
             <p class="hint">每天最多自动发送一次。失败不自动重发；服务停机超过计划时间 5 分钟后，跳过当天发送。立即发送至少间隔 60 秒。</p>
           </form>
-          <section class="panel message-results"><div class="panel-title"><span class="section-number">02</span><h2>最近结果</h2><span class="subtle">保留 20 条</span></div>
+          <section class="panel message-results"><div class="panel-title"><h2>最近结果</h2><span class="subtle">保留 20 条</span></div>
             <div id="message-runs" aria-live="polite"><p class="subtle">正在加载发送记录…</p></div>
           </section>
         </div>
       </section>
       <section id="pets" class="view" hidden>
-        <div class="section-title"><div><p class="eyebrow">给桌上添一点个性</p><h1>为小屏幕挑一位伙伴。</h1><p class="subtle">来自 petdex 的宠物与动画，预览确认后直接上传到设备。<a class="inline-link" href="https://petdex.dev/zh" target="_blank" rel="noopener noreferrer">访问 Petdex 中文站 ↗</a></p></div></div>
+        <div class="section-title"><div><h1>选择宠物</h1><p class="subtle">来自 petdex 的宠物与动画，预览确认后直接上传到设备。<a class="inline-link" href="https://petdex.dev/zh" target="_blank" rel="noopener noreferrer">访问 Petdex 中文站</a></p></div></div>
         <div class="pet-layout">
           <section class="panel catalog"><label class="search-label" for="pet-search">搜索宠物</label><div class="search-row"><input id="pet-search" type="search" placeholder="输入名称或关键词" maxlength="100"><button id="pet-search-button" class="button">搜索</button></div>
             <div class="catalog-heading"><span id="pet-count">准备加载图库</span><span>名称 / 类型</span></div>
             <div id="pet-list" class="pet-list" aria-live="polite"></div>
-            <div class="pager"><button id="pet-prev" class="button" disabled>← 上一页</button><span id="pet-page">—</span><button id="pet-next" class="button" disabled>下一页 →</button></div>
+            <div class="pager"><button id="pet-prev" class="button" disabled>上一页</button><span id="pet-page">0 / 0</span><button id="pet-next" class="button" disabled>下一页</button></div>
           </section>
-          <section class="panel pet-detail"><p class="eyebrow">动画预览</p><div class="mini-monitor"><div class="monitor-screen"><img id="pet-preview" alt="所选宠物动画预览" hidden><span id="preview-message">选一位伙伴吧</span></div><div class="monitor-base"><span>AI CLOCK</span><span class="monitor-light"></span></div></div>
+          <section class="panel pet-detail"><div class="panel-title"><h2>动画预览</h2></div><div class="mini-monitor"><div class="monitor-screen"><img id="pet-preview" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="所选宠物动画预览" hidden><span id="preview-message">选一位伙伴吧</span></div><div class="monitor-base"><span>AIClock</span><span class="monitor-light"></span></div></div>
             <h2 id="selected-pet">尚未选择宠物</h2><p id="selected-slug" class="subtle">从左侧图库选择，或搜索你喜欢的角色。</p>
             <div class="form-grid"><label>目标小屏幕<select id="pet-device"><option value="">请先添加设备</option></select></label><label>上传到<select id="pet-slot"><option value="codex">Codex 插槽</option><option value="claude">Claude 插槽</option></select></label><label>动画<select id="pet-animation"><option value="idle">待机</option></select></label></div>
             <button id="pet-apply" class="button primary full" disabled>上传到小屏幕</button><button id="pet-reset" class="text-button full">恢复此插槽默认宠物</button>
@@ -65,10 +79,10 @@
         </div>
       </section>
       <section id="settings" class="view" hidden>
-        <div class="section-title"><div><p class="eyebrow">一次设置，安静常驻</p><h1>让服务与小屏幕连起来。</h1><p class="subtle">保存后数据来源立即生效。原生服务的监听端口修改需重启。</p></div></div>
+        <div class="section-title"><div><h1>基础设置</h1><p class="subtle">保存后数据来源立即生效。原生服务的监听端口修改需重启。</p></div></div>
         <form id="settings-form">
           <div class="settings-grid">
-            <section class="panel"><div class="panel-title"><span class="section-number">01</span><h2>设备与连接</h2></div>
+            <section class="panel"><div class="panel-title"><h2>设备与连接</h2></div>
               <label>设备可访问的服务地址<input id="advertised-host" placeholder="192.168.1.20:8765" autocomplete="off"><small>填写这台电脑的局域网 IP 与对外端口。Docker 使用宿主机地址。</small></label>
               <div class="form-grid"><label>服务监听端口<input id="port" type="number" min="1" max="65535" required></label><label>起始 / 固定刷新间隔（分钟）<input id="refresh-minutes" type="number" min="1" max="1440" step="0.01" required><small>动态模式从此间隔开始（自动限制在最短与最长之间）；关闭动态模式后使用固定间隔。</small></label></div>
               <p id="port-hint" class="hint"></p>
@@ -79,92 +93,101 @@
                 <p class="hint">Codex、Claude 分别调整。默认范围为 1～10 分钟，连续 3 次无变化后放慢；查询失败不算无变化，限流退避优先。根据额度变化推测使用情况，空闲后再次使用可能需等到下次查询才会加快。</p>
               </div>
             </section>
-            <section class="panel"><div class="panel-title"><span class="section-number">02</span><h2>额度数据来源</h2></div>
-              <label class="checkbox-label"><input id="codex-enabled" type="checkbox">启用 Codex 额度查询</label>
-              <label>Codex 查询方式<select id="codex-mode"><option value="readonly">只读映射 · 使用已有凭据</option><option value="managed">自动续期 · Codex App Server</option></select></label>
-              <div id="codex-readonly-fields"><label>只读模式凭据目录<input id="codex-home" autocomplete="off"><small>读取此目录中的 auth.json，不会修改或续期宿主机凭据。</small></label></div>
-              <div id="codex-managed-fields" hidden>
-                <label>自动续期模式凭据目录<input id="codex-managed-home" autocomplete="off"><small>独立保存服务账号；与只读目录分开，切换模式时会自动使用对应目录。</small></label>
-                <div id="codex-login-console" class="login-console" aria-labelledby="codex-login-title">
-                  <div class="login-console-head"><div><strong id="codex-login-title">服务账号登录</strong><span id="codex-login-status" role="status">尚未启动</span></div><span class="console-lamp" aria-hidden="true"></span></div>
-                  <pre id="codex-login-output" aria-live="polite">点击“开始登录”，然后按控制台提示完成 ChatGPT 设备验证。</pre>
-                  <div class="login-console-actions"><button id="codex-login-start" class="button primary" type="button">开始登录</button><button id="codex-login-cancel" class="button" type="button" disabled>取消</button><a id="codex-login-link" class="button" target="_blank" rel="noopener noreferrer" hidden>打开验证页面 ↗</a><button id="codex-login-copy-code" class="button" type="button" hidden>复制验证码</button></div>
-                </div>
-                <div id="codex-login-success" class="login-console-success" role="status" hidden><span><strong>已登录</strong>，自动续期凭据已保存。</span><button id="codex-login-again" class="button" type="button">重新登录</button></div>
+            <section id="data-sources-panel" class="panel"><div class="panel-title"><h2>额度数据来源</h2><span class="subtle" id="sources-enabled-summary">切换标签按需配置</span></div>
+              <div class="source-tabs" role="tablist" aria-label="选择额度数据源">
+                <button type="button" role="tab" class="source-tab active" id="tab-source-codex" data-source-tab="codex" aria-selected="true" aria-controls="source-panel-codex"><span>Codex</span><span class="source-tab-state" id="source-state-codex">已启用</span></button>
+                <button type="button" role="tab" class="source-tab" id="tab-source-claude" data-source-tab="claude" aria-selected="false" aria-controls="source-panel-claude"><span>Claude</span><span class="source-tab-state" id="source-state-claude">未启用</span></button>
+                <button type="button" role="tab" class="source-tab" id="tab-source-antigravity" data-source-tab="antigravity" aria-selected="false" aria-controls="source-panel-antigravity"><span>Antigravity</span><span class="source-tab-state" id="source-state-antigravity">未启用</span></button>
               </div>
-              <p id="mode-hint" class="hint"></p>
-              <div class="source-divider"></div>
-              <label class="checkbox-label"><input id="claude-enabled" type="checkbox">启用 Claude 额度查询</label>
-              <label>Claude 凭据目录<input id="claude-home" required autocomplete="off"><small>读取 .credentials.json。Claude 仅支持只读模式，失效后需重新登录。</small></label>
-              <div class="source-divider"></div>
-              <div id="antigravity-settings" class="antigravity-settings">
-                <label class="checkbox-label"><input id="antigravity-enabled" type="checkbox">启用 Antigravity 套餐额度</label>
-                <label>Antigravity 读取方式<select id="antigravity-mode"><option value="oauth">账号登录 / Token 导入（自动续期）</option><option value="snapshot">本地快照文件（CLI 状态栏导出）</option></select></label>
-                <div id="antigravity-oauth-fields" class="ag-oauth-fields" hidden>
-                  <div id="antigravity-auth-connected" class="login-console-success" role="status" hidden>
-                    <div><strong id="antigravity-auth-summary">已登录 Antigravity</strong><div id="antigravity-auth-meta" class="subtle"></div></div>
-                    <div class="ag-connected-actions"><button id="ag-auth-switch" class="button" type="button">切换账号</button><button id="ag-auth-logout" class="button" type="button">退出登录</button></div>
+              <div id="source-panel-codex" class="source-panel" role="tabpanel" aria-labelledby="tab-source-codex">
+                <label class="checkbox-label"><input id="codex-enabled" type="checkbox">启用 Codex 额度查询</label>
+                <label>Codex 查询方式<select id="codex-mode"><option value="readonly">只读映射（使用已有凭据）</option><option value="managed">自动续期（Codex App Server）</option></select></label>
+                <div id="codex-readonly-fields"><label>只读模式凭据目录<input id="codex-home" autocomplete="off"><small>读取此目录中的 auth.json，不会修改或续期宿主机凭据。</small></label></div>
+                <div id="codex-managed-fields" hidden>
+                  <label>自动续期模式凭据目录<input id="codex-managed-home" autocomplete="off"><small>独立保存服务账号；与只读目录分开，切换模式时会自动使用对应目录。</small></label>
+                  <div id="codex-login-console" class="login-console" aria-labelledby="codex-login-title">
+                    <div class="login-console-head"><div><strong id="codex-login-title">服务账号登录</strong><span id="codex-login-status" role="status">尚未启动</span></div><span class="console-lamp" aria-hidden="true"></span></div>
+                    <pre id="codex-login-output" aria-live="polite">点击“开始登录”，然后按控制台提示完成 ChatGPT 设备验证。</pre>
+                    <div class="login-console-actions"><button id="codex-login-start" class="button primary" type="button">开始登录</button><button id="codex-login-cancel" class="button" type="button" disabled>取消</button><a id="codex-login-link" class="button" target="_blank" rel="noopener noreferrer" hidden>打开验证页面</a><button id="codex-login-copy-code" class="button" type="button" hidden>复制验证码</button></div>
                   </div>
-                  <div id="antigravity-auth-panel" class="ag-auth-panel">
-                    <div class="ag-tabs" role="tablist" aria-label="Antigravity 登录方式">
-                      <button type="button" class="ag-tab active" data-ag-tab="oauth" role="tab" aria-selected="true">Google OAuth 登录</button>
-                      <button type="button" class="ag-tab" data-ag-tab="token" role="tab" aria-selected="false">导入 Refresh Token</button>
-                    </div>
-                    <div id="ag-tab-oauth" class="ag-auth-body">
-                      <label>账号类型<select id="ag-oauth-account-type"><option value="personal">个人账号 (Personal)</option><option value="enterprise">企业 / GCP (Vertex AI)</option></select></label>
-                      <div class="ag-auth-actions">
-                        <button id="ag-oauth-start" class="button primary" type="button">生成 Google 授权链接</button>
-                        <a id="ag-oauth-link" class="button" target="_blank" rel="noopener noreferrer" hidden>打开 Google 登录页 ↗</a>
-                        <button id="ag-oauth-copy" class="button" type="button" hidden>复制链接</button>
-                      </div>
-                      <p class="hint">在浏览器完成 Google 登录授权后，页面会跳转到 <code>localhost</code>（提示无法访问属正常现象），请复制地址栏中的完整链接或 <code>code</code> 参数粘贴到下方。</p>
-                      <label>回调地址或授权码<input id="ag-oauth-callback" placeholder="http://localhost:51121/oauth-callback?state=...&amp;code=..." autocomplete="off" spellcheck="false"></label>
-                      <div class="ag-auth-actions"><button id="ag-oauth-complete" class="button primary" type="button">完成登录并保存</button></div>
-                    </div>
-                    <div id="ag-tab-token" class="ag-auth-body" hidden>
-                      <label>账号类型<select id="ag-import-account-type"><option value="auto">自动识别（默认个人账号）</option><option value="personal">个人账号 (Personal)</option><option value="enterprise">企业 / GCP (Vertex AI)</option></select></label>
-                      <label>Refresh Token 或 Antigravity-Manager 导出 JSON<textarea id="ag-import-input" rows="5" placeholder="支持格式：&#10;1. 单个 Refresh Token (1//...)&#10;2. Antigravity-Manager 导出的 JSON / JSON 数组（含 refresh_token 字段）&#10;3. 任意包含 1//... Token 的文本（自动提取）" autocomplete="off" spellcheck="false"></textarea></label>
-                      <div class="ag-auth-actions"><button id="ag-import-submit" class="button primary" type="button">验证并保存凭据</button></div>
-                    </div>
-                  </div>
-                  <details id="ag-oauth-client-config" class="setup-guide">
-                    <summary><span>OAuth 客户端配置（Client ID / Secret）</span><span id="ag-client-status" class="setup-guide-meta">未配置</span></summary>
-                    <div class="setup-guide-body">
-                      <p>Google OAuth 登录和 Refresh Token 续期需要配置客户端凭据。可在 <code>.env</code> 中通过 <code>AICLOCK_ANTIGRAVITY_CLIENT_ID</code> / <code>AICLOCK_ANTIGRAVITY_CLIENT_SECRET</code> 设置，或直接在此保存（不会回传到网页）。</p>
-                      <label>配置目标<select id="ag-client-account-type"><option value="personal">个人账号 (Personal)</option><option value="enterprise">企业 / GCP (Vertex AI)</option></select></label>
-                      <label>OAuth Client ID<input id="ag-client-id" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false"></label>
-                      <label>OAuth Client Secret<input id="ag-client-secret" type="password" placeholder="GOCSPX-..." autocomplete="off" spellcheck="false"></label>
-                      <div class="ag-auth-actions"><button id="ag-client-save" class="button" type="button">保存客户端凭据</button></div>
-                    </div>
-                  </details>
-                  <p class="hint">凭据仅保存在服务数据目录（<code>antigravity-auth.json</code>），不会回传到网页。保存设置并启用后即可自动查询额度。</p>
+                  <div id="codex-login-success" class="login-console-success" role="status" hidden><span><strong>已登录</strong>，自动续期凭据已保存。</span><button id="codex-login-again" class="button" type="button">重新登录</button></div>
                 </div>
-                <div id="antigravity-snapshot-fields" class="ag-snapshot-fields">
-                  <label>Antigravity 快照文件<input id="antigravity-quota-file" placeholder="antigravity-quota.json" autocomplete="off" spellcheck="false"><small id="antigravity-path-hint">填写数据目录内的相对路径，例如 antigravity-quota.json。</small></label>
-                  <details id="antigravity-guide" class="setup-guide">
-                    <summary><span>导出脚本配置说明</span><span class="setup-guide-meta">statusLine</span></summary>
-                    <div class="setup-guide-body">
-                      <p>将下方配置合并到 <code>~/.gemini/antigravity-cli/settings.json</code>，替换仓库自带导出脚本的绝对路径后，打开 <code>agy</code> 并运行 <code>/usage</code> 即可更新快照。</p>
-                      <pre id="antigravity-guide-snippet" class="setup-snippet"></pre>
-                      <div class="setup-guide-actions">
-                        <button id="antigravity-copy-snippet" class="button" type="button">复制配置片段</button>
-                        <a class="inline-link" href="https://antigravity.google/docs/cli/statusline/" target="_blank" rel="noopener noreferrer">官方状态栏文档 ↗</a>
-                      </div>
-                      <p id="antigravity-guide-note" class="hint"></p>
+                <p id="mode-hint" class="hint"></p>
+              </div>
+              <div id="source-panel-claude" class="source-panel" role="tabpanel" aria-labelledby="tab-source-claude" hidden>
+                <label class="checkbox-label"><input id="claude-enabled" type="checkbox">启用 Claude 额度查询</label>
+                <label>Claude 凭据目录<input id="claude-home" autocomplete="off"><small>读取 .credentials.json。Claude 仅支持只读模式，失效后需重新登录。</small></label>
+              </div>
+              <div id="source-panel-antigravity" class="source-panel" role="tabpanel" aria-labelledby="tab-source-antigravity" hidden>
+                <div id="antigravity-settings" class="antigravity-settings">
+                  <label class="checkbox-label"><input id="antigravity-enabled" type="checkbox">启用 Antigravity 套餐额度</label>
+                  <label>Antigravity 读取方式<select id="antigravity-mode"><option value="oauth">账号登录 / Token 导入（自动续期）</option><option value="snapshot">本地快照文件（CLI 状态栏导出）</option></select></label>
+                  <div id="antigravity-oauth-fields" class="ag-oauth-fields" hidden>
+                    <div id="antigravity-auth-connected" class="login-console-success" role="status" hidden>
+                      <div><strong id="antigravity-auth-summary">已登录 Antigravity</strong><div id="antigravity-auth-meta" class="subtle"></div></div>
+                      <div class="ag-connected-actions"><button id="ag-auth-switch" class="button" type="button">切换账号</button><button id="ag-auth-logout" class="button" type="button">退出登录</button></div>
                     </div>
-                  </details>
+                    <div id="antigravity-auth-panel" class="ag-auth-panel">
+                      <div class="ag-tabs" role="tablist" aria-label="Antigravity 登录方式">
+                        <button type="button" class="ag-tab active" data-ag-tab="oauth" role="tab" aria-selected="true">Google OAuth 登录</button>
+                        <button type="button" class="ag-tab" data-ag-tab="token" role="tab" aria-selected="false">导入 Refresh Token</button>
+                      </div>
+                      <div id="ag-tab-oauth" class="ag-auth-body">
+                        <label>账号类型<select id="ag-oauth-account-type"><option value="personal">个人账号 (Personal)</option><option value="enterprise">企业 / GCP (Vertex AI)</option></select></label>
+                        <div class="ag-auth-actions">
+                          <button id="ag-oauth-start" class="button primary" type="button">生成 Google 授权链接</button>
+                          <a id="ag-oauth-link" class="button" target="_blank" rel="noopener noreferrer" hidden>打开 Google 登录页</a>
+                          <button id="ag-oauth-copy" class="button" type="button" hidden>复制链接</button>
+                        </div>
+                        <p class="hint">在浏览器完成 Google 登录授权后，页面会跳转到 <code>localhost</code>（提示无法访问属正常现象），请复制地址栏中的完整链接或 <code>code</code> 参数粘贴到下方。</p>
+                        <label>回调地址或授权码<input id="ag-oauth-callback" placeholder="http://localhost:51121/oauth-callback?state=...&amp;code=..." autocomplete="off" spellcheck="false"></label>
+                        <div class="ag-auth-actions"><button id="ag-oauth-complete" class="button primary" type="button">完成登录并保存</button></div>
+                      </div>
+                      <div id="ag-tab-token" class="ag-auth-body" hidden>
+                        <label>账号类型<select id="ag-import-account-type"><option value="auto">自动识别（默认个人账号）</option><option value="personal">个人账号 (Personal)</option><option value="enterprise">企业 / GCP (Vertex AI)</option></select></label>
+                        <label>Refresh Token 或 Antigravity-Manager 导出 JSON<textarea id="ag-import-input" rows="5" placeholder="支持格式：&#10;1. 单个 Refresh Token (1//...)&#10;2. Antigravity-Manager 导出的 JSON / JSON 数组（含 refresh_token 字段）&#10;3. 任意包含 1//... Token 的文本（自动提取）" autocomplete="off" spellcheck="false"></textarea></label>
+                        <div class="ag-auth-actions"><button id="ag-import-submit" class="button primary" type="button">验证并保存凭据</button></div>
+                      </div>
+                    </div>
+                    <details id="ag-oauth-client-config" class="setup-guide">
+                      <summary><span>OAuth 客户端配置（Client ID / Secret）</span><span id="ag-client-status" class="setup-guide-meta">未配置</span></summary>
+                      <div class="setup-guide-body">
+                        <p>Google OAuth 登录和 Refresh Token 续期需要配置客户端凭据。可在 <code>.env</code> 中通过 <code>AICLOCK_ANTIGRAVITY_CLIENT_ID</code> / <code>AICLOCK_ANTIGRAVITY_CLIENT_SECRET</code> 设置，或直接在此保存（不会回传到网页）。</p>
+                        <label>配置目标<select id="ag-client-account-type"><option value="personal">个人账号 (Personal)</option><option value="enterprise">企业 / GCP (Vertex AI)</option></select></label>
+                        <label>OAuth Client ID<input id="ag-client-id" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false"></label>
+                        <label>OAuth Client Secret<input id="ag-client-secret" type="password" placeholder="GOCSPX-..." autocomplete="off" spellcheck="false"></label>
+                        <div class="ag-auth-actions"><button id="ag-client-save" class="button" type="button">保存客户端凭据</button></div>
+                      </div>
+                    </details>
+                    <p class="hint">凭据仅保存在服务数据目录（<code>antigravity-auth.json</code>），不会回传到网页。保存设置并启用后即可自动查询额度。</p>
+                  </div>
+                  <div id="antigravity-snapshot-fields" class="ag-snapshot-fields">
+                    <label>Antigravity 快照文件<input id="antigravity-quota-file" placeholder="antigravity-quota.json" autocomplete="off" spellcheck="false"><small id="antigravity-path-hint">填写数据目录内的相对路径，例如 antigravity-quota.json。</small></label>
+                    <details id="antigravity-guide" class="setup-guide">
+                      <summary><span>导出脚本配置说明</span><span class="setup-guide-meta">statusLine</span></summary>
+                      <div class="setup-guide-body">
+                        <p>将下方配置合并到 <code>~/.gemini/antigravity-cli/settings.json</code>，替换仓库自带导出脚本的绝对路径后，打开 <code>agy</code> 并运行 <code>/usage</code> 即可更新快照。</p>
+                        <pre id="antigravity-guide-snippet" class="setup-snippet"></pre>
+                        <div class="setup-guide-actions">
+                          <button id="antigravity-copy-snippet" class="button" type="button">复制配置片段</button>
+                          <a class="inline-link" href="https://antigravity.google/docs/cli/statusline/" target="_blank" rel="noopener noreferrer">官方状态栏文档</a>
+                        </div>
+                        <p id="antigravity-guide-note" class="hint"></p>
+                      </div>
+                    </details>
+                  </div>
                 </div>
               </div>
             </section>
           </div>
           <div class="save-row"><p>路径填写服务所在环境中的绝对路径。凭据不会显示在网页上。</p><button class="button primary" id="save-settings" type="submit">保存设置</button></div>
         </form>
-        <section class="panel device-manager"><div class="panel-title"><span class="section-number">03</span><h2>小屏幕配对与连接</h2><span class="subtle">最多 16 台</span></div>
+        <section class="panel device-manager"><div class="panel-title"><h2>小屏幕配对与连接</h2><span class="subtle">最多 16 台</span></div>
           <form id="device-add-form" class="device-add-form"><label>设备名称<input id="new-device-name" placeholder="例如：书桌屏幕" maxlength="50" required></label><label>小屏幕 IP 地址<input id="new-device-host" placeholder="192.168.1.50" autocomplete="off" required></label><button class="button primary" id="add-device" type="submit">添加设备</button></form>
           <p class="hint">设备需与服务在同一局域网。这里管理设备地址、测试连接并将设备配对到本服务；显示和亮度设置统一放在下方。</p>
           <div id="device-list" class="device-list" aria-live="polite"></div>
         </section>
-        <section class="panel device-controls"><div class="panel-title"><span class="section-number">04</span><h2>小屏幕设置</h2><label class="target-label">设置目标<select id="device-target"><option value="">请先添加设备</option></select></label></div>
+        <section class="panel device-controls"><div class="panel-title"><h2>小屏幕设置</h2><label class="target-label">设置目标<select id="device-target"><option value="">请先添加设备</option></select></label></div>
           <p id="device-config-empty" class="empty-devices">先在上方添加小屏幕，再选择设备配置显示模式与亮度。</p>
           <div id="device-setting-list" class="device-setting-list" hidden>
             <section class="device-setting-row"><div class="device-setting-heading"><strong>显示模式</strong><small>设置屏幕当前显示的额度布局</small></div><div class="device-setting-fields"><label>模式<select id="display-mode"><option value="auto">自动轮换</option><option value="codex">固定 Codex</option><option value="claude">固定 Claude</option><option value="dual">双栏额度</option></select></label><button id="set-display" class="button">应用模式</button></div></section>
@@ -178,7 +201,7 @@
         </section>
       </section>
     </main>
-    <footer><span>AIClock · 为桌上的小屏幕服务</span><span>额度查询 / petdex / Wi-Fi</span></footer>
+    <footer><span>AIClock 为桌上的小屏幕服务</span><span>额度查询 / petdex / Wi-Fi</span></footer>
   </div>
   <dialog id="codex-code-dialog" class="copy-code-dialog" aria-labelledby="codex-code-dialog-title">
     <form method="dialog"><h2 id="codex-code-dialog-title">请手动复制验证码</h2><p>浏览器限制了自动复制。选中下面的验证码，然后按 Ctrl+C（Mac 上按 ⌘+C）。</p><label for="codex-code-manual">设备验证码</label><input id="codex-code-manual" type="text" readonly autocomplete="off" spellcheck="false"><div class="copy-code-dialog-actions"><button id="codex-code-retry" class="button" type="button">再试一次复制</button><button class="button primary" value="close">完成</button></div></form>

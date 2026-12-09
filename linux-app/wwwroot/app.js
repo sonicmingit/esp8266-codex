@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const state = { usage: null, antigravity: null, antigravityAuth: null, settings: null, runtime: null, pets: [], selected: null, page: 0, total: 0, petLoaded: false, deviceTargetId: '', deviceStatuses: {}, deviceInfos: {} };
 const escapeHtml = value => { const node = document.createElement('span'); node.textContent = String(value ?? ''); return node.innerHTML; };
-let toastTimer, previewSequence = 0, petSearchSequence = 0, polling = false, antigravityPolling = false, loginRefreshedAt = sessionStorage.getItem('codex-login-refreshed-at'), codexLoginCode = '', agAuthTab = 'oauth', agSwitchingAccount = false, agPendingAuthUrl = '';
+let toastTimer, previewSequence = 0, petSearchSequence = 0, polling = false, antigravityPolling = false, loginRefreshedAt = sessionStorage.getItem('codex-login-refreshed-at'), codexLoginCode = '', activeSourceTab = 'codex', agAuthTab = 'oauth', agSwitchingAccount = false, agPendingAuthUrl = '';
 let messageFormLoaded = false, messagePolling = false, messageSending = false, messagesState = null;
 function toast(message, error = false) { clearTimeout(toastTimer); $('toast').textContent = message; $('toast').className = `toast${error ? ' error' : ''}`; $('toast').hidden = false; toastTimer = setTimeout(() => $('toast').hidden = true, error ? 9000 : 5000); }
 async function api(path, body) {
@@ -31,20 +31,127 @@ function windowName(window) { if (window.windowMinutes === 300) return '5 小时
 function renderWindow(window) {
   return `<div class="window"><div class="window-caption"><strong>${escapeHtml(windowName(window))}</strong><span>已用 ${Number(window.usedPercent).toFixed(1)}%</span></div><progress value="${window.usedPercent}" max="100" aria-label="${escapeHtml(windowName(window))}已用额度"></progress><p class="window-reset">${escapeHtml(countdown(window.resetsAt))}</p></div>`;
 }
+function renderProviderModule(provider, data) {
+  const name = provider === 'codex' ? 'Codex' : 'Claude';
+  const windows = [data.primary, data.weekly].filter(Boolean);
+  const status = data.error ? '查询失败' : data.stale ? '等待更新' : '已更新';
+  const mark = provider === 'codex' ? '⌘' : '✳';
+  const head = `<div class="quota-head"><div class="provider-name"><span class="provider-mark" aria-hidden="true">${mark}</span><h2>${name}</h2></div><span class="badge${data.stale ? ' stale' : ''}">${status}</span></div>`;
+  const current = windows[0];
+  const remaining = current ? (100 - current.usedPercent).toFixed(1).replace('.0', '') : '--';
+  const cadence = data.currentRefreshSeconds > 0 ? `<span>间隔 ${Number((data.currentRefreshSeconds / 60).toFixed(2))} 分钟</span>` : '';
+  const fetchedText = data.fetchedAt ? new Date(data.fetchedAt).toLocaleString('zh-CN', { hour12: false }) : '尚无';
+  const nextText = data.nextAttemptAt ? `下次 ${new Date(data.nextAttemptAt).toLocaleTimeString('zh-CN', { hour12: false })}` : '等待后台查询';
+  return `<article class="quota-card ${provider}">${head}<div class="quota-value"><strong class="quota-number">${remaining}${current ? '<span>%</span>' : ''}</strong><span class="quota-label">${current ? `${escapeHtml(windowName(current))}剩余` : '等待额度数据'}</span></div><div class="quota-windows">${windows.map(renderWindow).join('')}</div>${data.error ? `<p class="quota-error">${escapeHtml(data.error)}${windows.length ? ' 显示的是上次成功数据。' : ''}</p>` : ''}<div class="quota-foot"><span>更新 ${escapeHtml(fetchedText)}</span>${cadence}<span>${escapeHtml(nextText)}</span></div></article>`;
+}
+function setSourceTab(provider) {
+  const valid = ['codex', 'claude', 'antigravity'].includes(provider) ? provider : 'codex';
+  activeSourceTab = valid;
+  ['codex', 'claude', 'antigravity'].forEach(name => {
+    const panel = $(`source-panel-${name}`);
+    if (panel) panel.hidden = name !== valid;
+  });
+  document.querySelectorAll('[data-source-tab]').forEach(button => {
+    const active = button.dataset.sourceTab === valid;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  });
+}
+function updateSourceTabStates() {
+  const states = {
+    codex: Boolean($('codex-enabled')?.checked),
+    claude: Boolean($('claude-enabled')?.checked),
+    antigravity: Boolean($('antigravity-enabled')?.checked)
+  };
+  let enabledCount = 0;
+  Object.entries(states).forEach(([name, enabled]) => {
+    if (enabled) enabledCount++;
+    const pill = $(`source-state-${name}`);
+    if (pill) {
+      pill.textContent = enabled ? '已启用' : '未启用';
+      pill.classList.toggle('is-enabled', enabled);
+    }
+  });
+  const summary = $('sources-enabled-summary');
+  if (summary) summary.textContent = `已启用 ${enabledCount} / 3`;
+}
+function openProviderSettings(provider) {
+  view('settings');
+  setSourceTab(provider || 'codex');
+  if (provider === 'antigravity') {
+    const guide = $('antigravity-guide');
+    if (guide && $('antigravity-mode')?.value === 'snapshot') guide.open = true;
+  }
+  const section = $('data-sources-panel');
+  if (section) {
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    section.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+  }
+}
+function renderQuotaModules() {
+  const host = $('quota-cards');
+  if (!host) return;
+  if (!state.usage && !state.antigravity && !state.settings) {
+    host.setAttribute('aria-busy', 'true');
+    return;
+  }
+  host.setAttribute('aria-busy', 'false');
+  const modules = [];
+  const disabledNames = [];
+  const codexEnabled = state.usage?.codex ? Boolean(state.usage.codex.enabled) : Boolean(state.settings?.codexEnabled);
+  const claudeEnabled = state.usage?.claude ? Boolean(state.usage.claude.enabled) : Boolean(state.settings?.claudeEnabled);
+  const agEnabled = state.settings ? Boolean(state.settings.antigravityEnabled) : Boolean(state.antigravity && state.antigravity.status !== 'disabled');
+
+  if (codexEnabled) {
+    modules.push(state.usage?.codex
+      ? renderProviderModule('codex', state.usage.codex)
+      : '<article class="quota-card codex"><div class="quota-head"><div class="provider-name"><span class="provider-mark" aria-hidden="true">⌘</span><h2>Codex</h2></div><span class="badge">读取中</span></div><div class="skeleton-stack" aria-hidden="true"><div class="skeleton-bar skeleton-bar--lg"></div><div class="skeleton-bar"></div></div></article>');
+  } else {
+    disabledNames.push('Codex');
+  }
+
+  if (claudeEnabled) {
+    modules.push(state.usage?.claude
+      ? renderProviderModule('claude', state.usage.claude)
+      : '<article class="quota-card claude"><div class="quota-head"><div class="provider-name"><span class="provider-mark" aria-hidden="true">✳</span><h2>Claude</h2></div><span class="badge">读取中</span></div><div class="skeleton-stack" aria-hidden="true"><div class="skeleton-bar skeleton-bar--lg"></div><div class="skeleton-bar"></div></div></article>');
+  } else {
+    disabledNames.push('Claude');
+  }
+
+  if (agEnabled) {
+    modules.push(renderAntigravityModule());
+  } else {
+    disabledNames.push('Antigravity');
+  }
+
+  host.dataset.count = String(modules.length);
+  if (!modules.length) {
+    host.innerHTML = '<article class="quota-card quota-empty-all"><div class="empty-state"><strong>尚未启用任何额度数据源</strong><p class="subtle">在基础设置中开启 Codex、Claude 或 Antigravity 后，对应额度模块会显示在这里。</p><button class="button primary" type="button" data-configure-provider="codex">前往基础设置</button></div></article>';
+  } else {
+    host.innerHTML = modules.join('');
+  }
+
+  const noteTitle = $('overview-note-title');
+  const noteBody = $('overview-note-body');
+  if (noteTitle && noteBody) {
+    if (disabledNames.length === 0) {
+      noteTitle.textContent = '已展示全部 3 个订阅来源，后台独立定时刷新。';
+      noteBody.textContent = '可在基础设置中按标签切换调整各来源的凭据目录、登录状态或刷新频率。';
+    } else if (modules.length === 0) {
+      noteTitle.textContent = '当前未开启任何额度数据源。';
+      noteBody.textContent = `已隐藏未启用来源（${disabledNames.join('、')}），前往基础设置启用后即自动展示。`;
+    } else {
+      noteTitle.textContent = `当前展示 ${modules.length} 个已启用来源，隐藏了 ${disabledNames.length} 个未启用来源。`;
+      noteBody.textContent = `未启用来源（${disabledNames.join('、')}）默认不展示，可在基础设置中随时开启。`;
+    }
+  }
+
+  host.querySelectorAll('[data-configure-provider]').forEach(button => {
+    button.onclick = () => openProviderSettings(button.dataset.configureProvider);
+  });
+}
 function renderUsage() {
-  if (!state.usage) return;
-  $('quota-cards').setAttribute('aria-busy', 'false');
-  $('quota-cards').innerHTML = ['codex', 'claude'].map(provider => {
-    const data = state.usage[provider]; const name = provider === 'codex' ? 'Codex' : 'Claude'; const windows = [data.primary, data.weekly].filter(Boolean);
-    const status = !data.enabled ? '未启用' : data.error ? '查询失败' : data.stale ? '等待更新' : '已更新';
-    const head = `<div class="quota-head"><div class="provider-name"><span class="provider-mark" aria-hidden="true">${provider === 'codex' ? '⌘' : '✳'}</span><h2>${name}</h2></div><span class="badge${data.stale && data.enabled ? ' stale' : ''}">${status}</span></div>`;
-    if (!data.enabled) return `<article class="quota-card ${provider}">${head}<div class="empty-state"><strong>按需开启。</strong><p class="subtle">在基础设置中启用 ${name}，并填写登录凭据目录。</p><button class="text-button" data-configure>前往设置 →</button></div></article>`;
-    const current = windows[0];
-    const remaining = current ? (100 - current.usedPercent).toFixed(1).replace('.0', '') : '—';
-    const cadence = data.currentRefreshSeconds > 0 ? `<span>当前间隔 ${Number((data.currentRefreshSeconds / 60).toFixed(2))} 分钟</span>` : '';
-    return `<article class="quota-card ${provider}">${head}<div class="quota-value"><strong class="quota-number">${remaining}${current ? '<span>%</span>' : ''}</strong><span class="quota-label">${current ? `${escapeHtml(windowName(current))}剩余` : '等待额度数据'}</span></div>${windows.map(renderWindow).join('')}${data.error ? `<p class="quota-error">${escapeHtml(data.error)}${windows.length ? ' 显示的是上次成功数据。' : ''}</p>` : ''}<div class="quota-foot"><span>成功查询 ${data.fetchedAt ? new Date(data.fetchedAt).toLocaleString('zh-CN', { hour12: false }) : '尚无'}</span>${cadence}<span>${data.nextAttemptAt ? `下次查询 ${new Date(data.nextAttemptAt).toLocaleTimeString('zh-CN', { hour12: false })}` : '等待后台查询'}</span></div></article>`;
-  }).join('');
-  document.querySelectorAll('[data-configure]').forEach(button => button.onclick = () => view('settings'));
+  renderQuotaModules();
 }
 function formatPercent(value) { return Number(value).toFixed(1).replace(/\.0$/, ''); }
 function formatAmount(value) { return Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 }); }
@@ -64,14 +171,7 @@ function relativeAge(capturedMs) {
   return `${Math.floor(minutes / 1440)} 天前`;
 }
 function openAntigravitySettings() {
-  view('settings');
-  const section = $('antigravity-settings');
-  const guide = $('antigravity-guide');
-  if (guide && $('antigravity-mode')?.value === 'snapshot') guide.open = true;
-  if (section) {
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    section.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
-  }
+  openProviderSettings('antigravity');
 }
 function isValidResetMs(ms) {
   return Number.isFinite(ms) && ms > 86400000;
@@ -89,7 +189,7 @@ function renderAntigravityBucket(bucketId, quota) {
   const resetPassed = hasReset && resetMs <= Date.now();
   const isOAuth = state.settings?.antigravityMode === 'oauth';
   const resetText = hasReset
-    ? resetPassed ? `已过重置时间（${formatDateTime(resetMs)}），${isOAuth ? '点击刷新获取最新窗口' : '等待 CLI 刷新'}` : `${countdownMs(resetMs)} · ${formatDateTime(resetMs)}`
+    ? resetPassed ? `已过重置时间（${formatDateTime(resetMs)}），${isOAuth ? '点击刷新获取最新窗口' : '等待 CLI 刷新'}` : `${countdownMs(resetMs)}（${formatDateTime(resetMs)}）`
     : disabled ? '无重置计划' : (hasFraction && remainingPercent >= 99.99 ? '满额可用，尚未开始计时' : '重置时间未知');
   const headRight = disabled
     ? '<span class="badge stale">已停用</span>'
@@ -103,7 +203,7 @@ function renderAntigravityBucket(bucketId, quota) {
     const extras = [];
     if (hasFraction) extras.push(`快照剩余 ${formatPercent(remainingPercent)}%`);
     if (hasAmount) extras.push(`数量 ${formatAmount(quota.remainingAmount)}`);
-    metrics = `<div class="ag-bucket-metrics"><span>该额度窗口当前已停用</span>${extras.length ? `<span>${escapeHtml(extras.join(' · '))}</span>` : ''}</div>`;
+    metrics = `<div class="ag-bucket-metrics"><span>该额度窗口当前已停用</span>${extras.length ? `<span>${escapeHtml(extras.join('，'))}</span>` : ''}</div>`;
   } else if (hasFraction) {
     const rightMetric = hasAmount ? `剩余数量 ${formatAmount(quota.remainingAmount)}` : `剩余 ${formatPercent(remainingPercent)}%`;
     metrics = `<div class="ag-bucket-metrics"><span>已用 ${formatPercent(usedPercent)}%</span><span>${escapeHtml(rightMetric)}</span></div><progress value="${usedPercent}" max="100" aria-label="${escapeHtml(bucketId)} 已用额度"></progress>`;
@@ -112,67 +212,63 @@ function renderAntigravityBucket(bucketId, quota) {
   } else {
     metrics = '<div class="ag-bucket-metrics"><span>未返回剩余额度数据</span></div>';
   }
-  return `<div class="ag-bucket${disabled ? ' is-disabled' : ''}"><div class="ag-bucket-head"><strong class="ag-bucket-id">${escapeHtml(bucketId)}</strong>${headRight}</div>${metrics}<p class="window-reset">${escapeHtml(resetText)}</p></div>`;
+  return `<div class="ag-bucket-row${disabled ? ' is-disabled' : ''}"><div class="ag-bucket-head"><strong class="ag-bucket-id">${escapeHtml(bucketId)}</strong>${headRight}</div>${metrics}<p class="window-reset">${escapeHtml(resetText)}</p></div>`;
 }
-function renderAntigravity() {
-  const host = $('antigravity-card-host');
-  if (!host) return;
+function renderAntigravityModule() {
   const entry = state.antigravity;
   const isOAuth = state.settings?.antigravityMode === 'oauth';
   const sourceLabel = isOAuth
     ? '账号直连（自动续期）'
     : state.runtime?.antigravityQuotaFileFromEnvironment ? '环境变量快照' : '本地快照文件';
-  if (!entry) {
-    host.setAttribute('aria-busy', 'true');
-    return;
-  }
-  host.setAttribute('aria-busy', 'false');
   const mark = '<span class="provider-mark" aria-hidden="true">✦</span>';
-  if (entry.status === 'disabled') {
-    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge">未启用</span></div><div class="empty-state"><strong>按需开启。</strong><p class="subtle">在基础设置中启用 Antigravity，可直接登录 Google 账号、导入 Refresh Token 或读取 CLI 快照文件。</p><button class="text-button" data-configure-ag>前往设置 →</button></div></article>`;
-  } else if (entry.status === 'unconfigured') {
-    const emptyTitle = isOAuth ? '尚未登录 Antigravity 账号。' : '尚未配置快照路径。';
+  if (!entry) {
+    return `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge">读取中</span></div><div class="skeleton-stack" aria-hidden="true"><div class="skeleton-bar skeleton-bar--lg"></div><div class="skeleton-bar"></div></div></article>`;
+  }
+  if (entry.status === 'unconfigured') {
+    const emptyTitle = isOAuth ? '尚未登录 Antigravity 账号' : '尚未配置快照路径';
     const emptyDesc = isOAuth
       ? '在基础设置中完成 Google OAuth 登录，或直接粘贴 Refresh Token / Antigravity-Manager 导出的 JSON。'
       : '在基础设置填写数据目录内的快照文件路径，或通过 AICLOCK_ANTIGRAVITY_QUOTA_FILE 环境变量指定。';
-    const emptyCta = isOAuth ? '前往登录或导入 →' : '前往设置 →';
-    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge stale">${isOAuth ? '未登录' : '未配置'}</span></div><div class="empty-state"><strong>${emptyTitle}</strong><p class="subtle">${emptyDesc}</p><button class="text-button" data-configure-ag>${emptyCta}</button></div></article>`;
-  } else if (!entry.data) {
+    const emptyCta = isOAuth ? '前往登录或导入' : '配置快照路径';
+    return `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge stale">${isOAuth ? '未登录' : '未配置'}</span></div><div class="empty-state"><strong>${emptyTitle}</strong><p class="subtle">${emptyDesc}</p><button class="text-button" type="button" data-configure-provider="antigravity">${emptyCta}</button></div></article>`;
+  }
+  if (!entry.data) {
     const fallbackHint = isOAuth
       ? '请检查服务器网络与账号登录状态，必要时重新授权或重新导入 Refresh Token。'
       : '确认 Antigravity CLI 已配置状态栏导出脚本，并在 agy 中运行 /usage 生成快照文件。';
-    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge stale">暂不可用</span></div><p class="quota-error">${escapeHtml(entry.error || '暂时无法读取 Antigravity 套餐额度。')}</p><div class="ag-unavailable-body"><p class="subtle">${fallbackHint}</p><button class="text-button" data-configure-ag>${isOAuth ? '检查账号配置 →' : '查看配置与导出步骤 →'}</button></div><div class="quota-foot"><span>采集时间 尚无</span><span>来源 · ${escapeHtml(sourceLabel)}</span></div></article>`;
-  } else {
-    const snapshot = entry.data;
-    const entries = Object.entries(snapshot.quotas ?? {}).sort(([idA, a], [idB, b]) => {
-      if (Boolean(a.disabled) !== Boolean(b.disabled)) return a.disabled ? 1 : -1;
-      return idA.localeCompare(idB);
-    });
-    const activeEntries = entries.filter(([, q]) => !q.disabled);
-    const disabledCount = entries.length - activeEntries.length;
-    const fractions = activeEntries
-      .map(([, q]) => q.remainingFraction)
-      .filter(value => typeof value === 'number' && Number.isFinite(value));
-    const minRemaining = fractions.length ? Math.max(0, Math.min(100, Math.min(...fractions) * 100)) : null;
-    const capturedMs = snapshot.capturedAt ? Date.parse(snapshot.capturedAt) : Number.NaN;
-    const anyResetPassed = activeEntries.some(([, q]) => {
-      const ms = q.resetAt ? Date.parse(q.resetAt) : Number.NaN;
-      return isValidResetMs(ms) && ms <= Date.now();
-    });
-    const staleCapture = Number.isFinite(capturedMs) && (Date.now() - capturedMs > 24 * 3600 * 1000);
-    const isUnavailable = entry.status === 'unavailable';
-    const isStale = isUnavailable || anyResetPassed || staleCapture;
-    const badgeText = isUnavailable ? '读取失败' : anyResetPassed ? (isOAuth ? '待刷新' : '待 CLI 刷新') : staleCapture ? '快照较旧' : (isOAuth ? '已同步' : '已采集');
-    const planText = snapshot.planTier ? `套餐 · ${snapshot.planTier}` : '未返回套餐档位';
-    const countSummary = disabledCount > 0 ? `共 ${entries.length} 个窗口 · ${disabledCount} 个已停用` : `共 ${entries.length} 个额度窗口`;
-    const summaryNumber = minRemaining !== null
-      ? `<div class="quota-value"><strong class="quota-number">${formatPercent(minRemaining)}<span>%</span></strong><span class="quota-label">${activeEntries.length > 1 ? '当前最低窗口剩余' : '当前窗口剩余'}</span></div>`
-      : `<div class="quota-value"><strong class="quota-number">—</strong><span class="quota-label">${activeEntries.length ? '按各窗口查看余量' : '所有额度窗口均已停用'}</span></div>`;
-    const age = relativeAge(capturedMs);
-    const captureText = Number.isFinite(capturedMs) ? `${formatDateTime(capturedMs)}${age ? `（${age}）` : ''}` : '未知';
-    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2><span class="plan-pill">${escapeHtml(planText)}</span></div><span class="badge${isStale ? ' stale' : ''}">${badgeText}</span></div><div class="ag-summary">${summaryNumber}<div class="ag-summary-stats"><span>${escapeHtml(countSummary)}</span></div></div>${isUnavailable ? `<p class="quota-error">${escapeHtml(entry.error)} 显示的是上次读取到的快照。</p>` : ''}<div class="ag-buckets">${entries.map(([id, quota]) => renderAntigravityBucket(id, quota)).join('')}</div><div class="quota-foot"><span>采集时间 ${escapeHtml(captureText)}</span><span>来源 · ${escapeHtml(sourceLabel)}</span></div></article>`;
+    return `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge stale">暂不可用</span></div><p class="quota-error">${escapeHtml(entry.error || '暂时无法读取 Antigravity 套餐额度。')}</p><div class="ag-unavailable-body"><p class="subtle">${fallbackHint}</p><button class="text-button" type="button" data-configure-provider="antigravity">${isOAuth ? '检查账号配置' : '查看配置与导出步骤'}</button></div><div class="quota-foot"><span>采集时间 尚无</span><span>${escapeHtml(sourceLabel)}</span></div></article>`;
   }
-  host.querySelectorAll('[data-configure-ag]').forEach(button => button.onclick = openAntigravitySettings);
+  const snapshot = entry.data;
+  const entries = Object.entries(snapshot.quotas ?? {}).sort(([idA, a], [idB, b]) => {
+    if (Boolean(a.disabled) !== Boolean(b.disabled)) return a.disabled ? 1 : -1;
+    return idA.localeCompare(idB);
+  });
+  const activeEntries = entries.filter(([, q]) => !q.disabled);
+  const disabledCount = entries.length - activeEntries.length;
+  const fractions = activeEntries
+    .map(([, q]) => q.remainingFraction)
+    .filter(value => typeof value === 'number' && Number.isFinite(value));
+  const minRemaining = fractions.length ? Math.max(0, Math.min(100, Math.min(...fractions) * 100)) : null;
+  const capturedMs = snapshot.capturedAt ? Date.parse(snapshot.capturedAt) : Number.NaN;
+  const anyResetPassed = activeEntries.some(([, q]) => {
+    const ms = q.resetAt ? Date.parse(q.resetAt) : Number.NaN;
+    return isValidResetMs(ms) && ms <= Date.now();
+  });
+  const staleCapture = Number.isFinite(capturedMs) && (Date.now() - capturedMs > 24 * 3600 * 1000);
+  const isUnavailable = entry.status === 'unavailable';
+  const isStale = isUnavailable || anyResetPassed || staleCapture;
+  const badgeText = isUnavailable ? '读取失败' : anyResetPassed ? (isOAuth ? '待刷新' : '待 CLI 刷新') : staleCapture ? '快照较旧' : (isOAuth ? '已同步' : '已采集');
+  const planPill = snapshot.planTier ? `<span class="plan-pill">${escapeHtml(snapshot.planTier)}</span>` : '';
+  const countSummary = disabledCount > 0 ? `共 ${entries.length} 个窗口（${disabledCount} 个已停用）` : `共 ${entries.length} 个窗口`;
+  const summaryNumber = minRemaining !== null
+    ? `<div class="quota-value"><strong class="quota-number">${formatPercent(minRemaining)}<span>%</span></strong><span class="quota-label">${activeEntries.length > 1 ? '当前最低窗口剩余' : '当前窗口剩余'}</span></div>`
+    : `<div class="quota-value"><strong class="quota-number">--</strong><span class="quota-label">${activeEntries.length ? '按各窗口查看余量' : '所有额度窗口均已停用'}</span></div>`;
+  const age = relativeAge(capturedMs);
+  const captureText = Number.isFinite(capturedMs) ? `${formatDateTime(capturedMs)}${age ? `（${age}）` : ''}` : '未知';
+  return `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2>${planPill}</div><span class="badge${isStale ? ' stale' : ''}">${badgeText}</span></div>${summaryNumber}${isUnavailable ? `<p class="quota-error">${escapeHtml(entry.error)} 显示的是上次读取到的快照。</p>` : ''}<div class="ag-buckets">${entries.map(([id, quota]) => renderAntigravityBucket(id, quota)).join('')}</div><div class="quota-foot"><span>${escapeHtml(captureText)}</span><span>${escapeHtml(countSummary)}</span><span>${escapeHtml(sourceLabel)}</span></div></article>`;
+}
+function renderAntigravity() {
+  renderQuotaModules();
 }
 async function loadAntigravity(force = false) {
   if (antigravityPolling) return;
@@ -218,11 +314,17 @@ async function loadUsage() {
 }
 $('refresh').onclick = () => action($('refresh'), async () => { state.usage = await api('/api/usage/refresh', {}); renderUsage(); await loadAntigravity(true); }, '查询完成。频繁点击会沿用缓存，接口限流时自动退避。');
 function updateModeHint() {
+  const enabled = $('codex-enabled').checked;
   const managed = $('codex-mode').value === 'managed';
   $('codex-readonly-fields').hidden = managed; $('codex-managed-fields').hidden = !managed;
-  $('codex-home').required = !managed; $('codex-managed-home').required = managed;
+  $('codex-home').required = enabled && !managed; $('codex-managed-home').required = enabled && managed;
   $('mode-hint').textContent = managed ? '服务会在后台自动续期。需要首次登录时，直接在下方控制台启动设备登录。' : '每次查询重新读取只读目录中的 auth.json；此模式不会写入或续期凭据。';
   renderServiceMode($('codex-mode').value);
+  updateSourceTabStates();
+}
+function updateClaudeSettingsFields() {
+  $('claude-home').required = $('claude-enabled').checked;
+  updateSourceTabStates();
 }
 function cleanTerminalText(value) {
   return String(value ?? '').replace(/\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1B\\))/g, '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
@@ -493,9 +595,21 @@ async function loadAntigravityAuth() {
     renderAntigravityAuth();
   } catch { /* ignore transient status errors */ }
 }
-$('antigravity-enabled').onchange = () => updateAntigravitySettingsFields(true);
+$('codex-enabled').onchange = updateModeHint;
+$('claude-enabled').onchange = updateClaudeSettingsFields;
+$('antigravity-enabled').onchange = () => { updateAntigravitySettingsFields(true); updateSourceTabStates(); };
 $('antigravity-mode').onchange = () => updateAntigravitySettingsFields(true);
 $('antigravity-quota-file').oninput = () => updateAntigravitySettingsFields(false);
+document.querySelectorAll('[data-source-tab]').forEach(button => {
+  button.onclick = () => setSourceTab(button.dataset.sourceTab);
+});
+$('message-configure').onclick = () => openProviderSettings('codex');
+$('settings-form').addEventListener('invalid', event => {
+  const panel = event.target?.closest?.('.source-panel');
+  if (panel?.id?.startsWith('source-panel-')) {
+    setSourceTab(panel.id.replace('source-panel-', ''));
+  }
+}, true);
 document.querySelectorAll('[data-ag-tab]').forEach(button => button.onclick = () => setAntigravityAuthTab(button.dataset.agTab));
 $('ag-auth-switch').onclick = () => { agSwitchingAccount = !agSwitchingAccount; renderAntigravityAuth(); };
 $('ag-auth-logout').onclick = () => action($('ag-auth-logout'), async () => {
@@ -592,9 +706,9 @@ async function loadSettings() {
   $('port').disabled = data.runtime.portFromEnvironment || data.runtime.docker;
   $('port-hint').textContent = data.runtime.docker ? `容器内部监听 ${data.runtime.port}。对外端口在 Compose 的 AICLOCK_HOST_PORT 中修改，然后重新创建容器。`
     : data.runtime.portFromEnvironment ? `当前由 AICLOCK_PORT 指定监听 ${data.runtime.port}，环境变量优先于网页设置。` : `当前监听 ${data.runtime.port}。修改端口后重启服务，并同步设备可访问的服务地址。`;
-  updateModeHint(); updateAntigravitySettingsFields(false); renderDevices();
+  updateModeHint(); updateClaudeSettingsFields(); updateAntigravitySettingsFields(false); updateSourceTabStates(); renderDevices();
   await loadAntigravityAuth();
-  if (state.antigravity) renderAntigravity();
+  renderQuotaModules();
 }
 $('codex-mode').onchange = updateModeHint;
 $('codex-login-start').onclick = startCodexLogin;
