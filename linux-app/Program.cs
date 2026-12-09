@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Http.Json;
 var builder = WebApplication.CreateBuilder(args);
 var settings = new SettingsStore();
 builder.WebHost.UseUrls($"http://0.0.0.0:{settings.EffectivePort}");
-builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 16 * 1024);
+builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 64 * 1024);
 builder.Services.Configure<JsonOptions>(o => o.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase);
 builder.Services.AddSingleton(settings);
 // Distinct clients keep quota timeout and large pet/device transfers independent.
@@ -12,6 +12,7 @@ builder.Services.AddSingleton(sp => new QuotaService(settings, new HttpClient { 
 builder.Services.AddHostedService(sp => sp.GetRequiredService<QuotaService>());
 builder.Services.AddSingleton<CodexLoginService>();
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton(sp => new AntigravityAuthService(settings, new HttpClient { Timeout = TimeSpan.FromSeconds(25) }, sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<MessageScheduleService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<MessageScheduleService>());
 builder.Services.AddSingleton(new DeviceService(settings, new HttpClient { Timeout = Timeout.InfiniteTimeSpan }));
@@ -48,8 +49,17 @@ app.MapGet("/healthz", () => Results.Ok(new { status = "ok", version = "0.1.0" }
 app.MapGet("/status", (QuotaService quota) => quota.FirmwareStatus());
 app.MapGet("/api/usage", (QuotaService quota) => quota.Snapshot());
 app.MapGet("/api/usage/gemini", GeminiUsage.Read);
-app.MapGet("/api/usage/antigravity", (SettingsStore store, CancellationToken ct) => AntigravityQuota.Read(store, ct));
+app.MapGet("/api/usage/antigravity", (SettingsStore store, AntigravityAuthService agAuth, CancellationToken ct) =>
+    store.Current.AntigravityMode == "oauth" ? agAuth.ReadQuota(false, ct) : AntigravityQuota.Read(store, ct));
 app.MapPost("/api/usage/refresh", async (QuotaService quota, CancellationToken ct) => { await quota.Refresh(true, ct); return quota.Snapshot(); });
+app.MapGet("/api/antigravity/auth", (AntigravityAuthService agAuth) => agAuth.Status());
+app.MapPost("/api/antigravity/auth/client", (AntigravityClientConfigRequest request, AntigravityAuthService agAuth) => agAuth.SaveClientConfig(request.AccountType, request.ClientId, request.ClientSecret));
+app.MapPost("/api/antigravity/auth/oauth/start", (AntigravityOAuthStartRequest request, AntigravityAuthService agAuth) => agAuth.StartOAuth(request.AccountType));
+app.MapPost("/api/antigravity/auth/oauth/complete", (AntigravityOAuthCompleteRequest request, AntigravityAuthService agAuth, CancellationToken ct) => agAuth.CompleteOAuth(request.CallbackInput, ct));
+app.MapPost("/api/antigravity/auth/import", (AntigravityImportRequest request, AntigravityAuthService agAuth, CancellationToken ct) => agAuth.ImportToken(request.Input, request.AccountType, ct));
+app.MapPost("/api/antigravity/auth/logout", (AntigravityAuthService agAuth) => agAuth.Logout());
+app.MapPost("/api/antigravity/refresh", (SettingsStore store, AntigravityAuthService agAuth, CancellationToken ct) =>
+    store.Current.AntigravityMode == "oauth" ? agAuth.ReadQuota(true, ct) : AntigravityQuota.Read(store, ct));
 app.MapGet("/api/codex/login", (CodexLoginService login) => login.Snapshot());
 app.MapPost("/api/codex/login/start", (CodexLoginService login, CancellationToken ct) => login.Start(settings.Current, ct));
 app.MapPost("/api/codex/login/cancel", (CodexLoginService login) => login.Cancel());
@@ -183,3 +193,7 @@ record DeviceSaveRequest(string Name, string Host);
 record DeviceScheduleRequest(bool PageScheduleEnabled, string PageMode, string PageOnTime, string PageOffTime, int PageOffBrightness, bool NightModeEnabled, string NightStart, string NightEnd, int NightBrightness);
 record PetRequest(string Animation, string Slot, string DeviceId);
 record SlotRequest(string Slot, string DeviceId);
+record AntigravityOAuthStartRequest(string? AccountType);
+record AntigravityOAuthCompleteRequest(string? CallbackInput);
+record AntigravityImportRequest(string? Input, string? AccountType);
+record AntigravityClientConfigRequest(string? AccountType, string? ClientId, string? ClientSecret);

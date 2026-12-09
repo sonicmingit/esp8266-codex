@@ -13,6 +13,7 @@ public sealed record BridgeSettings
     public bool ClaudeEnabled { get; init; }
     public bool AntigravityEnabled { get; init; }
     public string CodexMode { get; init; } = "readonly";
+    public string AntigravityMode { get; init; } = "snapshot";
     // Legacy readonly path is retained as CodexHome so existing settings migrate cleanly.
     public string CodexHome { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
     public string CodexManagedHome { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".aiclock", "codex");

@@ -22,7 +22,7 @@
         <div class="section-title"><div><p class="eyebrow">留一点余量，继续创造</p><h1>下一次灵感，还有多少空间。</h1><p class="subtle">账户额度会在后台定时查询，小屏幕与这里共享同一份数据。</p></div><button id="refresh" class="button primary">刷新额度 <span aria-hidden="true">↻</span></button></div>
         <div class="quota-grid" id="quota-cards" aria-live="polite" aria-busy="true"><article class="quota-card"><h2>Codex</h2><p class="subtle">正在获取额度…</p></article><article class="quota-card"><h2>Claude</h2><p class="subtle">正在获取额度…</p></article></div>
         <div id="antigravity-card-host" class="antigravity-host" aria-live="polite" aria-busy="true"><article class="quota-card antigravity"><div class="quota-head"><div class="provider-name"><span class="provider-mark" aria-hidden="true">✦</span><h2>Antigravity</h2></div><span class="badge">读取中</span></div><div class="ag-skeleton-grid" aria-hidden="true"><div class="ag-skeleton-card"></div><div class="ag-skeleton-card"></div></div></article></div>
-        <aside class="overview-note"><span class="note-symbol" aria-hidden="true">i</span><div><strong>Codex 没有运行，也能查额度。</strong><p>服务独立查询 Codex 与 Claude 额度；Antigravity 套餐额度读取 CLI 状态栏导出的本地快照文件。</p></div><button class="text-button" data-view="settings">配置数据来源 →</button></aside>
+        <aside class="overview-note"><span class="note-symbol" aria-hidden="true">i</span><div><strong>Codex 没有运行，也能查额度。</strong><p>服务独立查询 Codex 与 Claude 额度；Antigravity 支持账号登录 / Refresh Token 直连自动续期，或读取 CLI 快照文件。</p></div><button class="text-button" data-view="settings">配置数据来源 →</button></aside>
       </section>
       <section id="messages" class="view" hidden>
         <div class="section-title"><div><p class="eyebrow">安排一次简单的对话</p><h1>到点发送，留下回复。</h1><p class="subtle">使用 Codex 订阅账号发送消息，并查询发送后的额度窗口。</p></div><span class="badge" id="message-plan-status">正在加载</span></div>
@@ -99,19 +99,61 @@
               <div class="source-divider"></div>
               <div id="antigravity-settings" class="antigravity-settings">
                 <label class="checkbox-label"><input id="antigravity-enabled" type="checkbox">启用 Antigravity 套餐额度</label>
-                <label>Antigravity 快照文件<input id="antigravity-quota-file" placeholder="antigravity-quota.json" autocomplete="off" spellcheck="false"><small id="antigravity-path-hint">填写数据目录内的相对路径，例如 antigravity-quota.json。</small></label>
-                <details id="antigravity-guide" class="setup-guide">
-                  <summary><span>导出脚本配置说明</span><span class="setup-guide-meta">statusLine</span></summary>
-                  <div class="setup-guide-body">
-                    <p>将下方配置合并到 <code>~/.gemini/antigravity-cli/settings.json</code>，替换仓库自带导出脚本的绝对路径后，打开 <code>agy</code> 并运行 <code>/usage</code> 即可更新快照。</p>
-                    <pre id="antigravity-guide-snippet" class="setup-snippet"></pre>
-                    <div class="setup-guide-actions">
-                      <button id="antigravity-copy-snippet" class="button" type="button">复制配置片段</button>
-                      <a class="inline-link" href="https://antigravity.google/docs/cli/statusline/" target="_blank" rel="noopener noreferrer">官方状态栏文档 ↗</a>
-                    </div>
-                    <p id="antigravity-guide-note" class="hint"></p>
+                <label>Antigravity 读取方式<select id="antigravity-mode"><option value="oauth">账号登录 / Token 导入（自动续期）</option><option value="snapshot">本地快照文件（CLI 状态栏导出）</option></select></label>
+                <div id="antigravity-oauth-fields" class="ag-oauth-fields" hidden>
+                  <div id="antigravity-auth-connected" class="login-console-success" role="status" hidden>
+                    <div><strong id="antigravity-auth-summary">已登录 Antigravity</strong><div id="antigravity-auth-meta" class="subtle"></div></div>
+                    <div class="ag-connected-actions"><button id="ag-auth-switch" class="button" type="button">切换账号</button><button id="ag-auth-logout" class="button" type="button">退出登录</button></div>
                   </div>
-                </details>
+                  <div id="antigravity-auth-panel" class="ag-auth-panel">
+                    <div class="ag-tabs" role="tablist" aria-label="Antigravity 登录方式">
+                      <button type="button" class="ag-tab active" data-ag-tab="oauth" role="tab" aria-selected="true">Google OAuth 登录</button>
+                      <button type="button" class="ag-tab" data-ag-tab="token" role="tab" aria-selected="false">导入 Refresh Token</button>
+                    </div>
+                    <div id="ag-tab-oauth" class="ag-auth-body">
+                      <label>账号类型<select id="ag-oauth-account-type"><option value="personal">个人账号 (Personal)</option><option value="enterprise">企业 / GCP (Vertex AI)</option></select></label>
+                      <div class="ag-auth-actions">
+                        <button id="ag-oauth-start" class="button primary" type="button">生成 Google 授权链接</button>
+                        <a id="ag-oauth-link" class="button" target="_blank" rel="noopener noreferrer" hidden>打开 Google 登录页 ↗</a>
+                        <button id="ag-oauth-copy" class="button" type="button" hidden>复制链接</button>
+                      </div>
+                      <p class="hint">在浏览器完成 Google 登录授权后，页面会跳转到 <code>localhost</code>（提示无法访问属正常现象），请复制地址栏中的完整链接或 <code>code</code> 参数粘贴到下方。</p>
+                      <label>回调地址或授权码<input id="ag-oauth-callback" placeholder="http://localhost:51121/oauth-callback?state=...&amp;code=..." autocomplete="off" spellcheck="false"></label>
+                      <div class="ag-auth-actions"><button id="ag-oauth-complete" class="button primary" type="button">完成登录并保存</button></div>
+                    </div>
+                    <div id="ag-tab-token" class="ag-auth-body" hidden>
+                      <label>账号类型<select id="ag-import-account-type"><option value="auto">自动识别（默认个人账号）</option><option value="personal">个人账号 (Personal)</option><option value="enterprise">企业 / GCP (Vertex AI)</option></select></label>
+                      <label>Refresh Token 或 Antigravity-Manager 导出 JSON<textarea id="ag-import-input" rows="5" placeholder="支持格式：&#10;1. 单个 Refresh Token (1//...)&#10;2. Antigravity-Manager 导出的 JSON / JSON 数组（含 refresh_token 字段）&#10;3. 任意包含 1//... Token 的文本（自动提取）" autocomplete="off" spellcheck="false"></textarea></label>
+                      <div class="ag-auth-actions"><button id="ag-import-submit" class="button primary" type="button">验证并保存凭据</button></div>
+                    </div>
+                  </div>
+                  <details id="ag-oauth-client-config" class="setup-guide">
+                    <summary><span>OAuth 客户端配置（Client ID / Secret）</span><span id="ag-client-status" class="setup-guide-meta">未配置</span></summary>
+                    <div class="setup-guide-body">
+                      <p>Google OAuth 登录和 Refresh Token 续期需要配置客户端凭据。可在 <code>.env</code> 中通过 <code>AICLOCK_ANTIGRAVITY_CLIENT_ID</code> / <code>AICLOCK_ANTIGRAVITY_CLIENT_SECRET</code> 设置，或直接在此保存（不会回传到网页）。</p>
+                      <label>配置目标<select id="ag-client-account-type"><option value="personal">个人账号 (Personal)</option><option value="enterprise">企业 / GCP (Vertex AI)</option></select></label>
+                      <label>OAuth Client ID<input id="ag-client-id" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false"></label>
+                      <label>OAuth Client Secret<input id="ag-client-secret" type="password" placeholder="GOCSPX-..." autocomplete="off" spellcheck="false"></label>
+                      <div class="ag-auth-actions"><button id="ag-client-save" class="button" type="button">保存客户端凭据</button></div>
+                    </div>
+                  </details>
+                  <p class="hint">凭据仅保存在服务数据目录（<code>antigravity-auth.json</code>），不会回传到网页。保存设置并启用后即可自动查询额度。</p>
+                </div>
+                <div id="antigravity-snapshot-fields" class="ag-snapshot-fields">
+                  <label>Antigravity 快照文件<input id="antigravity-quota-file" placeholder="antigravity-quota.json" autocomplete="off" spellcheck="false"><small id="antigravity-path-hint">填写数据目录内的相对路径，例如 antigravity-quota.json。</small></label>
+                  <details id="antigravity-guide" class="setup-guide">
+                    <summary><span>导出脚本配置说明</span><span class="setup-guide-meta">statusLine</span></summary>
+                    <div class="setup-guide-body">
+                      <p>将下方配置合并到 <code>~/.gemini/antigravity-cli/settings.json</code>，替换仓库自带导出脚本的绝对路径后，打开 <code>agy</code> 并运行 <code>/usage</code> 即可更新快照。</p>
+                      <pre id="antigravity-guide-snippet" class="setup-snippet"></pre>
+                      <div class="setup-guide-actions">
+                        <button id="antigravity-copy-snippet" class="button" type="button">复制配置片段</button>
+                        <a class="inline-link" href="https://antigravity.google/docs/cli/statusline/" target="_blank" rel="noopener noreferrer">官方状态栏文档 ↗</a>
+                      </div>
+                      <p id="antigravity-guide-note" class="hint"></p>
+                    </div>
+                  </details>
+                </div>
               </div>
             </section>
           </div>

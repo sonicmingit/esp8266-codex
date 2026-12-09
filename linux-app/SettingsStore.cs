@@ -112,6 +112,7 @@ public sealed class SettingsStore
         if (s.MinRefreshSeconds > s.MaxRefreshSeconds) throw new BridgeException("最短刷新间隔不能大于最长刷新间隔。");
         if (s.RefreshUnchangedThreshold is < 1 or > 100) throw new BridgeException("连续无变化次数必须在 1～100 之间。");
         if (s.CodexMode is not ("readonly" or "managed")) throw new BridgeException("Codex 模式必须是 readonly 或 managed。");
+        if (s.AntigravityMode is not ("snapshot" or "oauth")) throw new BridgeException("Antigravity 模式必须是 snapshot 或 oauth。");
         ValidateMessageSchedule(s.MessageSchedule);
         if (s.MessageSchedule.Enabled && (!s.CodexEnabled || s.CodexMode != "managed"))
             throw new BridgeException("定时消息需要启用 Codex，并选择自动续期模式的独立可写目录。");
@@ -147,7 +148,7 @@ public sealed class SettingsStore
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(s.CodexManagedHome)), pathComparison))
             throw new BridgeException("只读与自动续期模式必须使用不同的 Codex 凭据目录。");
         if (!string.IsNullOrEmpty(s.AdvertisedHost)) ValidateHost(s.AdvertisedHost);
-        if (s.AntigravityEnabled && requireAntigravityPath && string.IsNullOrWhiteSpace(s.AntigravityQuotaFile))
+        if (s.AntigravityEnabled && s.AntigravityMode == "snapshot" && requireAntigravityPath && string.IsNullOrWhiteSpace(s.AntigravityQuotaFile))
             throw new BridgeException("启用 Antigravity 套餐额度时，请填写数据目录内的快照文件路径。");
         if (!string.IsNullOrWhiteSpace(s.AntigravityQuotaFile))
             ResolveAntigravityQuotaPath(dataDirectory ?? AppContext.BaseDirectory, s.AntigravityQuotaFile);

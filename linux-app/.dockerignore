@@ -9,6 +9,7 @@
 !QuotaService.cs
 !GeminiUsage.cs
 !AntigravityQuota.cs
+!AntigravityAuthService.cs
 !MessageScheduleService.cs
 !DeviceService.cs
 !DeviceScheduleService.cs

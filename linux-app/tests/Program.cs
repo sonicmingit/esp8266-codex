@@ -575,6 +575,106 @@ Add("Antigravity quota endpoint handles disabled, valid buckets, unavailable and
     }
     finally { Environment.SetEnvironmentVariable("AICLOCK_ANTIGRAVITY_QUOTA_FILE", null); }
 });
+Add("Antigravity OAuth mode settings, token import, OAuth exchange and quota API", async () =>
+{
+    var s = Store("ag-oauth");
+    s.Save(s.Current with { AntigravityEnabled = true, AntigravityMode = "oauth", AntigravityQuotaFile = "" });
+    var reloaded = new SettingsStore();
+    Check(reloaded.Current.AntigravityEnabled && reloaded.Current.AntigravityMode == "oauth" && reloaded.Current.AntigravityQuotaFile == "", "OAuth mode settings not persisted");
+    await ExpectError(() => { s.Save(s.Current with { AntigravityMode = "invalid" }); return Task.CompletedTask; }, "Antigravity 模式");
+
+    // Token extraction formats: single token, Antigravity-Manager JSON object/array, arbitrary text.
+    var single = AntigravityAuthService.ExtractImportedToken("1//0gAbCdEfGhIjKlMnOpQrStUvWxYz123456");
+    Check(single.RefreshToken == "1//0gAbCdEfGhIjKlMnOpQrStUvWxYz123456" && single.AccountType == null, "Single token extraction failed");
+    var fromArray = AntigravityAuthService.ExtractImportedToken("""[{"email":"u@example.com","token":{"refresh_token":"1//0gJsonArrayToken1234567890123","project_id":"proj-1","oauth_client_key":"antigravity_gcp"}}]""");
+    Check(fromArray.RefreshToken == "1//0gJsonArrayToken1234567890123" && fromArray.Email == "u@example.com" && fromArray.ProjectId == "proj-1" && fromArray.AccountType == "enterprise", "JSON array extraction failed");
+    var fromText = AntigravityAuthService.ExtractImportedToken("backup: 1//0gEmbeddedToken12345678901234 done");
+    Check(fromText.RefreshToken == "1//0gEmbeddedToken12345678901234", "Arbitrary text extraction failed");
+    await ExpectError(() => { AntigravityAuthService.ExtractImportedToken("not a token"); return Task.CompletedTask; }, "Refresh Token");
+
+    // OAuth flow + quota fetch with Daily -> Sandbox fallback and 1970-01-01 placeholder normalization.
+    var clock = new TestClock(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero));
+    var tokenAttempts = 0;
+    var quotaCalls = 0;
+    using var handler = new FakeHttp((req, _) =>
+    {
+        var url = req.RequestUri!.ToString();
+        if (url == "https://oauth2.googleapis.com/token")
+        {
+            tokenAttempts++;
+            var form = Uri.UnescapeDataString(req.Content!.ReadAsStringAsync().Result);
+            if (form.Contains("grant_type=authorization_code"))
+                return Task.FromResult(FakeHttp.Response(200, """{"access_token":"at-oauth","refresh_token":"1//0gOAuthRefreshToken1234567890","expires_in":3600}"""));
+            if (form.Contains("1//0gEnterpriseToken123456789012") && form.Contains("test-personal-client"))
+                return Task.FromResult(FakeHttp.Response(400, """{"error":"unauthorized_client"}"""));
+            return Task.FromResult(FakeHttp.Response(200, """{"access_token":"at-refreshed","expires_in":3600}"""));
+        }
+        if (url == "https://www.googleapis.com/oauth2/v2/userinfo")
+            return Task.FromResult(FakeHttp.Response(200, """{"email":"tester@gmail.com"}"""));
+        if (url.Contains("loadCodeAssist"))
+            return Task.FromResult(FakeHttp.Response(200, """{"cloudaicompanionProject":"proj-99","paidTier":{"id":"g1-pro-tier","name":"Google AI Pro"}}"""));
+        if (url.Contains("retrieveUserQuotaSummary"))
+        {
+            quotaCalls++;
+            if (url.Contains("daily-cloudcode-pa.googleapis.com"))
+                return Task.FromResult(FakeHttp.Response(503, """{"error":"unavailable"}"""));
+            return Task.FromResult(FakeHttp.Response(200, """
+                {"groups":[
+                  {"displayName":"Gemini","buckets":[
+                    {"bucketId":"gemini-5h","remainingFraction":0.85,"resetTime":"2026-12-09T15:00:00Z"},
+                    {"bucketId":"gemini-weekly","resetTime":"2026-12-13T00:00:00Z"}
+                  ]},
+                  {"displayName":"3P","buckets":[
+                    {"bucketId":"3p-5h","remainingFraction":1.0,"resetTime":"1970-01-01T00:00:00Z"}
+                  ]}
+                ]}
+                """));
+        }
+        return Task.FromResult(FakeHttp.Response(404, "{}"));
+    });
+
+    using var auth = new AntigravityAuthService(s, new HttpClient(handler), clock);
+    Check(((await auth.ReadQuota(false, default)) as IStatusCodeHttpResult)?.StatusCode == 404, "Unauthenticated OAuth mode should return 404");
+    await ExpectError(() => { auth.StartOAuth("personal"); return Task.CompletedTask; }, "OAuth Client");
+
+    auth.SaveClientConfig("personal", "test-personal-client", "test-personal-secret");
+    auth.SaveClientConfig("enterprise", "test-enterprise-client", "test-enterprise-secret");
+
+    var start = JsonSerializer.SerializeToElement(auth.StartOAuth("personal"), JsonValues.Options);
+    var authUrl = start.GetProperty("authUrl").GetString()!;
+    Check(authUrl.Contains("https://accounts.google.com/o/oauth2/v2/auth") && authUrl.Contains("aicode"), "OAuth URL missing required params");
+    var stateParam = Uri.UnescapeDataString(authUrl.Split("state=")[1].Split('&')[0]);
+    await ExpectError(() => auth.CompleteOAuth("http://localhost:51121/oauth-callback?state=wrong&code=abc123456789", default), "state");
+
+    await auth.CompleteOAuth($"http://localhost:51121/oauth-callback?state={stateParam}&code=4/0AValidCode12345", default);
+    var statusJson = JsonSerializer.Serialize(auth.Status(), JsonValues.Options);
+    Check(statusJson.Contains("tester@gmail.com") && statusJson.Contains("Google AI Pro") && !statusJson.Contains("1//0gOAuthRefreshToken") && !statusJson.Contains("at-oauth") && !statusJson.Contains("test-personal-secret"), "Status leaked token or missed account metadata");
+
+    var quotaRes = await auth.ReadQuota(false, default);
+    Check((quotaRes as IStatusCodeHttpResult)?.StatusCode == 200, "OAuth quota fetch failed");
+    var snap = (quotaRes as IValueHttpResult)?.Value as AntigravityQuota.Snapshot;
+    Check(snap?.PlanTier == "Google AI Pro"
+        && snap.Quotas["gemini-5h"].UsedPercent == 15
+        && snap.Quotas["gemini-weekly"].RemainingFraction == 0
+        && snap.Quotas["3p-5h"].RemainingFraction == 1
+        && snap.Quotas["3p-5h"].ResetAt == null, "Quota summary parsing or epoch normalization failed");
+
+    // Cached response should be reused within RefreshSeconds; forceRefresh bypasses cache.
+    var callsAfterFirst = quotaCalls;
+    await auth.ReadQuota(false, default);
+    Check(quotaCalls == callsAfterFirst, "Quota cache was not reused");
+    await auth.ReadQuota(true, default);
+    Check(quotaCalls > callsAfterFirst, "Force refresh did not bypass cache");
+
+    // Import token with automatic fallback from personal client to enterprise client.
+    await auth.ImportToken("1//0gEnterpriseToken123456789012", "auto", default);
+    var enterpriseStatus = JsonSerializer.SerializeToElement(auth.Status(), JsonValues.Options);
+    Check(enterpriseStatus.GetProperty("accountType").GetString() == "enterprise", "Client fallback to enterprise failed");
+
+    // Logout removes credentials.
+    auth.Logout();
+    Check(((await auth.ReadQuota(false, default)) as IStatusCodeHttpResult)?.StatusCode == 404, "Logout did not clear credentials");
+});
 
 var failed = 0;
 try

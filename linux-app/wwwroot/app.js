@@ -1,8 +1,8 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const state = { usage: null, antigravity: null, settings: null, runtime: null, pets: [], selected: null, page: 0, total: 0, petLoaded: false, deviceTargetId: '', deviceStatuses: {}, deviceInfos: {} };
+const state = { usage: null, antigravity: null, antigravityAuth: null, settings: null, runtime: null, pets: [], selected: null, page: 0, total: 0, petLoaded: false, deviceTargetId: '', deviceStatuses: {}, deviceInfos: {} };
 const escapeHtml = value => { const node = document.createElement('span'); node.textContent = String(value ?? ''); return node.innerHTML; };
-let toastTimer, previewSequence = 0, petSearchSequence = 0, polling = false, antigravityPolling = false, loginRefreshedAt = sessionStorage.getItem('codex-login-refreshed-at'), codexLoginCode = '';
+let toastTimer, previewSequence = 0, petSearchSequence = 0, polling = false, antigravityPolling = false, loginRefreshedAt = sessionStorage.getItem('codex-login-refreshed-at'), codexLoginCode = '', agAuthTab = 'oauth', agSwitchingAccount = false, agPendingAuthUrl = '';
 let messageFormLoaded = false, messagePolling = false, messageSending = false, messagesState = null;
 function toast(message, error = false) { clearTimeout(toastTimer); $('toast').textContent = message; $('toast').className = `toast${error ? ' error' : ''}`; $('toast').hidden = false; toastTimer = setTimeout(() => $('toast').hidden = true, error ? 9000 : 5000); }
 async function api(path, body) {
@@ -67,11 +67,14 @@ function openAntigravitySettings() {
   view('settings');
   const section = $('antigravity-settings');
   const guide = $('antigravity-guide');
-  if (guide) guide.open = true;
+  if (guide && $('antigravity-mode')?.value === 'snapshot') guide.open = true;
   if (section) {
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     section.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
   }
+}
+function isValidResetMs(ms) {
+  return Number.isFinite(ms) && ms > 86400000;
 }
 function renderAntigravityBucket(bucketId, quota) {
   const disabled = Boolean(quota.disabled);
@@ -82,11 +85,12 @@ function renderAntigravityBucket(bucketId, quota) {
     ? Math.max(0, Math.min(100, quota.usedPercent))
     : hasFraction ? Math.max(0, Math.min(100, (1 - quota.remainingFraction) * 100)) : null;
   const resetMs = quota.resetAt ? Date.parse(quota.resetAt) : Number.NaN;
-  const hasReset = Number.isFinite(resetMs);
+  const hasReset = isValidResetMs(resetMs);
   const resetPassed = hasReset && resetMs <= Date.now();
+  const isOAuth = state.settings?.antigravityMode === 'oauth';
   const resetText = hasReset
-    ? resetPassed ? `已过重置时间（${formatDateTime(resetMs)}），等待 CLI 刷新` : `${countdownMs(resetMs)} · ${formatDateTime(resetMs)}`
-    : disabled ? '无重置计划' : '重置时间未知';
+    ? resetPassed ? `已过重置时间（${formatDateTime(resetMs)}），${isOAuth ? '点击刷新获取最新窗口' : '等待 CLI 刷新'}` : `${countdownMs(resetMs)} · ${formatDateTime(resetMs)}`
+    : disabled ? '无重置计划' : (hasFraction && remainingPercent >= 99.99 ? '满额可用，尚未开始计时' : '重置时间未知');
   const headRight = disabled
     ? '<span class="badge stale">已停用</span>'
     : hasFraction
@@ -114,7 +118,10 @@ function renderAntigravity() {
   const host = $('antigravity-card-host');
   if (!host) return;
   const entry = state.antigravity;
-  const sourceLabel = state.runtime?.antigravityQuotaFileFromEnvironment ? '环境变量快照' : '本地快照文件';
+  const isOAuth = state.settings?.antigravityMode === 'oauth';
+  const sourceLabel = isOAuth
+    ? '账号直连（自动续期）'
+    : state.runtime?.antigravityQuotaFileFromEnvironment ? '环境变量快照' : '本地快照文件';
   if (!entry) {
     host.setAttribute('aria-busy', 'true');
     return;
@@ -122,11 +129,19 @@ function renderAntigravity() {
   host.setAttribute('aria-busy', 'false');
   const mark = '<span class="provider-mark" aria-hidden="true">✦</span>';
   if (entry.status === 'disabled') {
-    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge">未启用</span></div><div class="empty-state"><strong>按需开启。</strong><p class="subtle">在基础设置中启用 Antigravity 套餐额度，并按说明配置 CLI 状态栏快照文件。</p><button class="text-button" data-configure-ag>前往设置 →</button></div></article>`;
+    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge">未启用</span></div><div class="empty-state"><strong>按需开启。</strong><p class="subtle">在基础设置中启用 Antigravity，可直接登录 Google 账号、导入 Refresh Token 或读取 CLI 快照文件。</p><button class="text-button" data-configure-ag>前往设置 →</button></div></article>`;
   } else if (entry.status === 'unconfigured') {
-    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge stale">未配置</span></div><div class="empty-state"><strong>尚未配置快照路径。</strong><p class="subtle">在基础设置填写数据目录内的快照文件路径，或通过 AICLOCK_ANTIGRAVITY_QUOTA_FILE 环境变量指定。</p><button class="text-button" data-configure-ag>前往设置 →</button></div></article>`;
+    const emptyTitle = isOAuth ? '尚未登录 Antigravity 账号。' : '尚未配置快照路径。';
+    const emptyDesc = isOAuth
+      ? '在基础设置中完成 Google OAuth 登录，或直接粘贴 Refresh Token / Antigravity-Manager 导出的 JSON。'
+      : '在基础设置填写数据目录内的快照文件路径，或通过 AICLOCK_ANTIGRAVITY_QUOTA_FILE 环境变量指定。';
+    const emptyCta = isOAuth ? '前往登录或导入 →' : '前往设置 →';
+    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge stale">${isOAuth ? '未登录' : '未配置'}</span></div><div class="empty-state"><strong>${emptyTitle}</strong><p class="subtle">${emptyDesc}</p><button class="text-button" data-configure-ag>${emptyCta}</button></div></article>`;
   } else if (!entry.data) {
-    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge stale">暂不可用</span></div><p class="quota-error">${escapeHtml(entry.error || '暂时无法读取 Antigravity 套餐额度。')}</p><div class="ag-unavailable-body"><p class="subtle">确认 Antigravity CLI 已配置状态栏导出脚本，并在 agy 中运行 /usage 生成快照文件。</p><button class="text-button" data-configure-ag>查看配置与导出步骤 →</button></div><div class="quota-foot"><span>采集时间 尚无</span><span>来源 · ${escapeHtml(sourceLabel)}</span></div></article>`;
+    const fallbackHint = isOAuth
+      ? '请检查服务器网络与账号登录状态，必要时重新授权或重新导入 Refresh Token。'
+      : '确认 Antigravity CLI 已配置状态栏导出脚本，并在 agy 中运行 /usage 生成快照文件。';
+    host.innerHTML = `<article class="quota-card antigravity"><div class="quota-head"><div class="provider-name">${mark}<h2>Antigravity</h2></div><span class="badge stale">暂不可用</span></div><p class="quota-error">${escapeHtml(entry.error || '暂时无法读取 Antigravity 套餐额度。')}</p><div class="ag-unavailable-body"><p class="subtle">${fallbackHint}</p><button class="text-button" data-configure-ag>${isOAuth ? '检查账号配置 →' : '查看配置与导出步骤 →'}</button></div><div class="quota-foot"><span>采集时间 尚无</span><span>来源 · ${escapeHtml(sourceLabel)}</span></div></article>`;
   } else {
     const snapshot = entry.data;
     const entries = Object.entries(snapshot.quotas ?? {}).sort(([idA, a], [idB, b]) => {
@@ -140,11 +155,14 @@ function renderAntigravity() {
       .filter(value => typeof value === 'number' && Number.isFinite(value));
     const minRemaining = fractions.length ? Math.max(0, Math.min(100, Math.min(...fractions) * 100)) : null;
     const capturedMs = snapshot.capturedAt ? Date.parse(snapshot.capturedAt) : Number.NaN;
-    const anyResetPassed = activeEntries.some(([, q]) => q.resetAt && Number.isFinite(Date.parse(q.resetAt)) && Date.parse(q.resetAt) <= Date.now());
+    const anyResetPassed = activeEntries.some(([, q]) => {
+      const ms = q.resetAt ? Date.parse(q.resetAt) : Number.NaN;
+      return isValidResetMs(ms) && ms <= Date.now();
+    });
     const staleCapture = Number.isFinite(capturedMs) && (Date.now() - capturedMs > 24 * 3600 * 1000);
     const isUnavailable = entry.status === 'unavailable';
     const isStale = isUnavailable || anyResetPassed || staleCapture;
-    const badgeText = isUnavailable ? '读取失败' : anyResetPassed ? '待 CLI 刷新' : staleCapture ? '快照较旧' : '已采集';
+    const badgeText = isUnavailable ? '读取失败' : anyResetPassed ? (isOAuth ? '待刷新' : '待 CLI 刷新') : staleCapture ? '快照较旧' : (isOAuth ? '已同步' : '已采集');
     const planText = snapshot.planTier ? `套餐 · ${snapshot.planTier}` : '未返回套餐档位';
     const countSummary = disabledCount > 0 ? `共 ${entries.length} 个窗口 · ${disabledCount} 个已停用` : `共 ${entries.length} 个额度窗口`;
     const summaryNumber = minRemaining !== null
@@ -156,11 +174,14 @@ function renderAntigravity() {
   }
   host.querySelectorAll('[data-configure-ag]').forEach(button => button.onclick = openAntigravitySettings);
 }
-async function loadAntigravity() {
+async function loadAntigravity(force = false) {
   if (antigravityPolling) return;
   antigravityPolling = true;
   try {
-    const response = await fetch('/api/usage/antigravity', { cache: 'no-store' });
+    const useForce = force && state.settings?.antigravityMode === 'oauth';
+    const response = await fetch(useForce ? '/api/antigravity/refresh' : '/api/usage/antigravity', useForce
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', cache: 'no-store' }
+      : { cache: 'no-store' });
     let data = null;
     try { data = await response.json(); } catch { data = null; }
     if (response.ok && data) {
@@ -168,7 +189,7 @@ async function loadAntigravity() {
     } else if (response.status === 404 && (data?.disabled || state.settings?.antigravityEnabled === false)) {
       state.antigravity = { status: 'disabled', data: null, error: data?.error || '未启用 Antigravity 套餐额度。' };
     } else if (response.status === 404) {
-      state.antigravity = { status: 'unconfigured', data: null, error: data?.error || '未配置 Antigravity 套餐额度文件。' };
+      state.antigravity = { status: 'unconfigured', data: null, error: data?.error || '未配置 Antigravity 数据源。' };
     } else {
       const previous = state.antigravity?.data ?? null;
       state.antigravity = {
@@ -195,7 +216,7 @@ async function loadUsage() {
   catch (error) { $('connection').textContent = '服务连接中断'; $('connection').className = 'connection error'; if (state.usage) { Object.values(state.usage).forEach(data => data.stale = true); renderUsage(); } }
   finally { polling = false; }
 }
-$('refresh').onclick = () => action($('refresh'), async () => { state.usage = await api('/api/usage/refresh', {}); renderUsage(); await loadAntigravity(); }, '查询完成。频繁点击会沿用缓存，接口限流时自动退避。');
+$('refresh').onclick = () => action($('refresh'), async () => { state.usage = await api('/api/usage/refresh', {}); renderUsage(); await loadAntigravity(true); }, '查询完成。频繁点击会沿用缓存，接口限流时自动退避。');
 function updateModeHint() {
   const managed = $('codex-mode').value === 'managed';
   $('codex-readonly-fields').hidden = managed; $('codex-managed-fields').hidden = !managed;
@@ -358,7 +379,7 @@ $('max-refresh-minutes').oninput = updateRefreshFields;
 function normalizeSlashes(value) { return String(value ?? '').replace(/\\/g, '/').replace(/\/+$/, ''); }
 function validateAntigravityPathInput() {
   const input = $('antigravity-quota-file');
-  if (input.disabled) { input.setCustomValidity(''); return; }
+  if (input.disabled || $('antigravity-mode')?.value === 'oauth') { input.required = false; input.setCustomValidity(''); return; }
   const raw = input.value.trim();
   const enabled = $('antigravity-enabled').checked;
   input.required = enabled;
@@ -400,6 +421,10 @@ function antigravityGuideSnapshotPath() {
 }
 function updateAntigravitySettingsFields(openGuideIfEnabled = false) {
   const runtime = state.runtime ?? {};
+  const mode = $('antigravity-mode').value;
+  const isOAuth = mode === 'oauth';
+  $('antigravity-oauth-fields').hidden = !isOAuth;
+  $('antigravity-snapshot-fields').hidden = isOAuth;
   const fromEnv = Boolean(runtime.antigravityQuotaFileFromEnvironment);
   const enabled = $('antigravity-enabled').checked;
   const input = $('antigravity-quota-file');
@@ -424,10 +449,122 @@ function updateAntigravitySettingsFields(openGuideIfEnabled = false) {
   $('antigravity-guide-note').textContent = runtime.docker
     ? 'Docker 部署时，请把快照输出到宿主机的 AICLOCK_DATA_PATH 目录（容器内挂载为 /data）。也可在 .env 中设置 AICLOCK_ANTIGRAVITY_QUOTA_FILE 覆盖网页路径。'
     : '原生运行时，请提前确保快照父目录存在且服务进程可读。若需读取数据目录外的快照，可通过环境变量 AICLOCK_ANTIGRAVITY_QUOTA_FILE 指定。';
-  if (openGuideIfEnabled && enabled) $('antigravity-guide').open = true;
+  if (openGuideIfEnabled && enabled && !isOAuth) $('antigravity-guide').open = true;
+  renderAntigravityAuth();
+}
+function setAntigravityAuthTab(tab) {
+  agAuthTab = tab === 'token' ? 'token' : 'oauth';
+  document.querySelectorAll('[data-ag-tab]').forEach(button => {
+    const active = button.dataset.agTab === agAuthTab;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  });
+  $('ag-tab-oauth').hidden = agAuthTab !== 'oauth';
+  $('ag-tab-token').hidden = agAuthTab !== 'token';
+}
+function renderAntigravityAuth() {
+  const auth = state.antigravityAuth;
+  const authenticated = Boolean(auth?.authenticated);
+  $('antigravity-auth-connected').hidden = !authenticated;
+  $('antigravity-auth-panel').hidden = authenticated && !agSwitchingAccount;
+  if (authenticated) {
+    $('antigravity-auth-summary').textContent = auth.email ? `已登录 · ${auth.email}` : '已登录 Antigravity';
+    const meta = [];
+    meta.push(auth.accountType === 'enterprise' ? '企业 / GCP' : '个人账号');
+    if (auth.planTier) meta.push(auth.planTier);
+    if (auth.projectId) meta.push(`项目 ${auth.projectId}`);
+    $('antigravity-auth-meta').textContent = meta.join(' · ');
+    $('ag-auth-switch').textContent = agSwitchingAccount ? '收起切换' : '切换账号';
+  }
+  const clientStatus = $('ag-client-status');
+  if (clientStatus && auth) {
+    const parts = [];
+    if (auth.personalClientConfigured) parts.push(auth.personalClientFromEnv ? '个人(环境变量)' : '个人(已保存)');
+    if (auth.enterpriseClientConfigured) parts.push(auth.enterpriseClientFromEnv ? '企业(环境变量)' : '企业(已保存)');
+    clientStatus.textContent = parts.length ? parts.join(' / ') : '未配置';
+    if (!parts.length && !authenticated && $('antigravity-mode')?.value === 'oauth') {
+      $('ag-oauth-client-config').open = true;
+    }
+  }
+}
+async function loadAntigravityAuth() {
+  try {
+    state.antigravityAuth = await api('/api/antigravity/auth');
+    renderAntigravityAuth();
+  } catch { /* ignore transient status errors */ }
 }
 $('antigravity-enabled').onchange = () => updateAntigravitySettingsFields(true);
+$('antigravity-mode').onchange = () => updateAntigravitySettingsFields(true);
 $('antigravity-quota-file').oninput = () => updateAntigravitySettingsFields(false);
+document.querySelectorAll('[data-ag-tab]').forEach(button => button.onclick = () => setAntigravityAuthTab(button.dataset.agTab));
+$('ag-auth-switch').onclick = () => { agSwitchingAccount = !agSwitchingAccount; renderAntigravityAuth(); };
+$('ag-auth-logout').onclick = () => action($('ag-auth-logout'), async () => {
+  state.antigravityAuth = await api('/api/antigravity/auth/logout', {});
+  agSwitchingAccount = false;
+  agPendingAuthUrl = '';
+  $('ag-oauth-link').hidden = true;
+  $('ag-oauth-copy').hidden = true;
+  $('ag-oauth-callback').value = '';
+  renderAntigravityAuth();
+  state.antigravity = null;
+  await loadAntigravity();
+}, '已退出 Antigravity 账号并清除本地凭据。');
+$('ag-oauth-start').onclick = () => action($('ag-oauth-start'), async () => {
+  const data = await api('/api/antigravity/auth/oauth/start', { accountType: $('ag-oauth-account-type').value });
+  agPendingAuthUrl = data.authUrl;
+  $('ag-oauth-link').href = data.authUrl;
+  $('ag-oauth-link').hidden = false;
+  $('ag-oauth-copy').hidden = false;
+}, 'Google 授权链接已生成，请打开链接登录并粘贴回调地址。');
+$('ag-oauth-copy').onclick = async () => {
+  if (!agPendingAuthUrl) return;
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('当前浏览器不支持自动复制，请右键“打开 Google 登录页”复制链接。');
+    await navigator.clipboard.writeText(agPendingAuthUrl);
+    toast('Google 授权链接已复制。');
+  } catch (error) {
+    toast(error.message || '复制失败。', true);
+  }
+};
+$('ag-oauth-complete').onclick = () => action($('ag-oauth-complete'), async () => {
+  const callbackInput = $('ag-oauth-callback').value.trim();
+  const data = await api('/api/antigravity/auth/oauth/complete', { callbackInput });
+  state.antigravityAuth = data.status;
+  agSwitchingAccount = false;
+  agPendingAuthUrl = '';
+  $('ag-oauth-link').hidden = true;
+  $('ag-oauth-copy').hidden = true;
+  $('ag-oauth-callback').value = '';
+  renderAntigravityAuth();
+  if (state.settings?.antigravityEnabled && state.settings?.antigravityMode === 'oauth') {
+    state.antigravity = null;
+    await loadAntigravity(true);
+  }
+}, 'Antigravity 登录成功，凭据已保存。');
+$('ag-import-submit').onclick = () => action($('ag-import-submit'), async () => {
+  const input = $('ag-import-input').value.trim();
+  const accountType = $('ag-import-account-type').value;
+  const data = await api('/api/antigravity/auth/import', { input, accountType });
+  state.antigravityAuth = data.status;
+  agSwitchingAccount = false;
+  $('ag-import-input').value = '';
+  renderAntigravityAuth();
+  if (state.settings?.antigravityEnabled && state.settings?.antigravityMode === 'oauth') {
+    state.antigravity = null;
+    await loadAntigravity(true);
+  }
+}, 'Refresh Token 验证通过，凭据已保存。');
+$('ag-client-save').onclick = () => action($('ag-client-save'), async () => {
+  state.antigravityAuth = await api('/api/antigravity/auth/client', {
+    accountType: $('ag-client-account-type').value,
+    clientId: $('ag-client-id').value.trim(),
+    clientSecret: $('ag-client-secret').value.trim()
+  });
+  $('ag-client-id').value = '';
+  $('ag-client-secret').value = '';
+  $('ag-oauth-client-config').open = false;
+  renderAntigravityAuth();
+}, 'OAuth 客户端凭据已保存。');
 $('antigravity-copy-snippet').onclick = async () => {
   const text = $('antigravity-guide-snippet').textContent;
   try {
@@ -443,6 +580,7 @@ async function loadSettings() {
   $('advertised-host').value = s.advertisedHost; $('port').value = data.runtime.portFromEnvironment || data.runtime.docker ? data.runtime.port : s.port;
   $('refresh-minutes').value = Number((s.refreshSeconds / 60).toFixed(2)); $('codex-enabled').checked = s.codexEnabled; $('claude-enabled').checked = s.claudeEnabled;
   $('antigravity-enabled').checked = Boolean(s.antigravityEnabled);
+  $('antigravity-mode').value = s.antigravityMode === 'oauth' ? 'oauth' : 'snapshot';
   $('antigravity-quota-file').value = data.runtime.antigravityQuotaFileFromEnvironment ? data.runtime.antigravityQuotaFile : (s.antigravityQuotaFile ?? '');
   $('adaptive-refresh-enabled').checked = s.adaptiveRefreshEnabled;
   $('min-refresh-minutes').value = Number((s.minRefreshSeconds / 60).toFixed(2));
@@ -455,6 +593,7 @@ async function loadSettings() {
   $('port-hint').textContent = data.runtime.docker ? `容器内部监听 ${data.runtime.port}。对外端口在 Compose 的 AICLOCK_HOST_PORT 中修改，然后重新创建容器。`
     : data.runtime.portFromEnvironment ? `当前由 AICLOCK_PORT 指定监听 ${data.runtime.port}，环境变量优先于网页设置。` : `当前监听 ${data.runtime.port}。修改端口后重启服务，并同步设备可访问的服务地址。`;
   updateModeHint(); updateAntigravitySettingsFields(false); renderDevices();
+  await loadAntigravityAuth();
   if (state.antigravity) renderAntigravity();
 }
 $('codex-mode').onchange = updateModeHint;
@@ -475,6 +614,7 @@ $('settings-form').onsubmit = event => { event.preventDefault(); action($('save-
     minRefreshSeconds: Math.round(Number($('min-refresh-minutes').value) * 60), maxRefreshSeconds: Math.round(Number($('max-refresh-minutes').value) * 60),
     refreshUnchangedThreshold: Number($('refresh-unchanged-threshold').value),
     codexEnabled: $('codex-enabled').checked, claudeEnabled: $('claude-enabled').checked, antigravityEnabled: $('antigravity-enabled').checked, codexMode: $('codex-mode').value,
+    antigravityMode: $('antigravity-mode').value,
     codexHome: $('codex-home').value.trim(), codexManagedHome: $('codex-managed-home').value.trim(), claudeHome: $('claude-home').value.trim(),
     antigravityQuotaFile: $('antigravity-quota-file').disabled ? (state.settings.antigravityQuotaFile ?? '') : $('antigravity-quota-file').value.trim(),
     messageSchedule: messagesState?.schedule ?? state.settings.messageSchedule
