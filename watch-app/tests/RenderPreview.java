@@ -50,15 +50,17 @@ public final class RenderPreview implements WatchFace.Surface {
     public static void main(String[] args) throws Exception {
         Path root = Paths.get(args[0]); Path dest = root.resolve("qa/generated"); Files.createDirectories(dest);
         String normal = "{\"ts\":1798732800,\"utc_offset_min\":480,\"claude\":{\"status\":\"working\",\"five_hour_pct\":28,\"five_hour_reset_min\":139,\"seven_day_pct\":61,\"seven_day_reset_min\":3816},\"codex\":{\"status\":\"idle\",\"weekly_pct\":24,\"weekly_reset_min\":8729}}";
+        String summarySample = "{\"ts\":1798732800,\"utc_offset_min\":480,\"claude\":{\"enabled\":true,\"status\":\"working\",\"five_hour_pct\":28,\"five_hour_reset_min\":139,\"seven_day_pct\":61,\"seven_day_reset_min\":3816},\"codex\":{\"enabled\":true,\"status\":\"idle\",\"primary_window_min\":300,\"primary_pct\":45,\"primary_reset_min\":192,\"secondary_window_min\":10080,\"secondary_pct\":24,\"secondary_reset_min\":8729},\"antigravity\":{\"enabled\":true,\"status\":\"idle\",\"primary_window_min\":300,\"primary_pct\":18,\"primary_reset_min\":215,\"secondary_window_min\":10080,\"secondary_pct\":32,\"secondary_reset_min\":5160}}";
         int index = 0;
         BufferedImage contact = new BufferedImage(1440, 1440, BufferedImage.TYPE_INT_RGB);
         Graphics2D sheet = contact.createGraphics(); sheet.setColor(new Color(0xff171b18)); sheet.fillRect(0, 0, 1440, 1440);
-        String[] scenarios = {"codex-weekly", "claude", "dual", "exhausted", "stale", "unknown", "approval", "datetime-large", "setup"};
+        String[] scenarios = {"codex-weekly", "claude", "dual", "exhausted", "stale", "unknown", "approval", "datetime-large", "setup", "summary"};
         for (String scenario : scenarios) {
             WatchFace face = new WatchFace(); face.snapshot = QuotaSnapshot.parse(normal, NOW); face.mode = "codex";
             face.endpoint = "http://192.168.0.118:8765/status"; face.wifiIp = "192.168.1.203";
             if (scenario.equals("claude")) face.mode = "claude";
             if (scenario.equals("dual")) face.mode = "dual";
+            if (scenario.equals("summary")) { face.snapshot = QuotaSnapshot.parse(summarySample, NOW); face.mode = "summary"; }
             if (scenario.equals("exhausted")) face.snapshot = QuotaSnapshot.parse("{\"codex\":{\"weekly_pct\":100,\"weekly_reset_min\":165}}", NOW);
             if (scenario.equals("stale")) face.failed = true;
             if (scenario.equals("unknown")) face.snapshot = QuotaSnapshot.parse("{\"codex\":{}}", NOW);
@@ -73,7 +75,7 @@ public final class RenderPreview implements WatchFace.Surface {
             RenderPreview renderer = new RenderPreview(g, root); face.draw(renderer, NOW);
             if (renderer.textCount < 3) throw new AssertionError("Incomplete face " + scenario);
             g.dispose(); ImageIO.write(preview, "PNG", dest.resolve(scenario + ".png").toFile());
-            sheet.drawImage(preview, index % 3 * 480, index / 3 * 480, null); index++;
+            if (index < 9) { sheet.drawImage(preview, index % 3 * 480, index / 3 * 480, null); index++; }
         }
         sheet.dispose(); ImageIO.write(contact, "PNG", dest.resolve("contact-sheet.png").toFile());
         System.out.println("PASS 9 circular layout previews (Java2D, not device screenshots): " + dest);

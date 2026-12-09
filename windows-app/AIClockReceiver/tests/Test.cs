@@ -18,7 +18,7 @@ using AIClockReceiver;
 
 class Test
 {
-    const string Sample = "{\"ts\":1800000000,\"claude\":{\"status\":\"working\",\"five_hour_pct\":28,\"five_hour_reset_at\":1800008400,\"seven_day_pct\":61,\"seven_day_reset_at\":1800226800},\"codex\":{\"status\":\"idle\",\"primary_window_min\":10080,\"primary_pct\":7,\"primary_reset_at\":1800518400}}";
+    const string Sample = "{\"ts\":1800000000,\"claude\":{\"enabled\":true,\"status\":\"working\",\"five_hour_pct\":28,\"five_hour_reset_at\":1800008400,\"seven_day_pct\":61,\"seven_day_reset_at\":1800226800},\"codex\":{\"enabled\":true,\"status\":\"idle\",\"primary_window_min\":10080,\"primary_pct\":7,\"primary_reset_at\":1800518400},\"antigravity\":{\"enabled\":true,\"status\":\"idle\",\"primary_window_min\":300,\"primary_pct\":18,\"primary_reset_at\":1800012900,\"secondary_window_min\":10080,\"secondary_pct\":32,\"secondary_reset_at\":1800309600}}";
     static void Check(bool ok, string text)
     {
         if (!ok) throw new Exception(text);
@@ -145,6 +145,16 @@ class Test
                     Check(Preferences.Load(args[0]).Dual == dual && (((Grid)w.FindName("Dual")).Visibility == Visibility.Visible) == dual, "switch view and persist");
                 }
                 Capture(w, Path.Combine(args[1], "dual.png"));
+                await Settings(w, delegate(Window dialog) {
+                    ((ComboBox)dialog.FindName("View")).SelectedIndex = 3;
+                });
+                await w.Dispatcher.InvokeAsync(delegate {}, DispatcherPriority.ApplicationIdle);
+                Check(((UIElement)w.FindName("Summary")).Visibility == Visibility.Visible, "summary view");
+                Capture(w, Path.Combine(args[1], "summary.png"));
+                await Settings(w, delegate(Window dialog) {
+                    ((ComboBox)dialog.FindName("View")).SelectedIndex = 1;
+                });
+                await w.Dispatcher.InvokeAsync(delegate {}, DispatcherPriority.ApplicationIdle);
                 var idle = (Provider)((ContentControl)w.FindName("RightColumn")).Content;
                 var firstFrame = idle.Pet;
                 if (SystemParameters.ClientAreaAnimation) {

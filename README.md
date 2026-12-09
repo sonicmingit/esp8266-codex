@@ -21,7 +21,7 @@
   <img src="docs/images/hero.jpg" width="640" alt="AI Mac 小屏幕">
 </p>
 
-一块 240×240 的复古小电视，放在桌上实时显示 **Claude Code / Codex CLI 在干什么、额度还剩多少**。不需要额外 API key：数据来自本机已有的 CLI 登录凭据和会话日志，由 Mac / Windows 桌面桥接程序或 Linux Bridge 提供给设备。Windows 版支持 USB 有线优先，Linux Bridge 提供网页控制台、多设备管理和定时消息。
+一块 240×240 的复古小电视，放在桌上实时显示 **Claude Code / Codex CLI / Gemini（Antigravity）在干什么、额度还剩多少**。不需要额外 API key：数据来自本机已有的 CLI 登录凭据、会话日志或 OAuth 授权，由 Mac / Windows 桌面桥接程序或 Linux Bridge 提供给设备。Windows 版支持 USB 有线优先，Linux Bridge 提供网页控制台、多设备管理、登录密码保护和定时消息。
 
 ## 项目归属与本分支更新
 
@@ -29,15 +29,15 @@
 
 本分支跟进并整理了上游已公开的修复，同时增加个人使用所需的扩展：
 
-- [Windows PC 接收端](windows-app/AIClockReceiver/README.md) 支持单宠物、双栏和贴边窄栏。可吸附屏幕左右两边，分别为 Claude、Codex 选择 Petdex 动态宠物，并切换已用或剩余额度。
+- [Windows PC 接收端](windows-app/AIClockReceiver/README.md) `0.4.8-sonic` 支持单宠物、双栏、贴边窄栏与「已启用总览」模式。可吸附屏幕左右两边，分别为 Claude、Codex 选择 Petdex 动态宠物，支持 Gemini 额度展示，并切换已用或剩余额度。
 - 合并上游 Pull Request [#2、#10、#11、#16、#19、#21](docs/PR-UPGRADE-2026-08-11.md) 中适合本分支的修复与功能。
 - Windows 客户端支持 CH340/CH343 USB 串口识别、`#HELLO` / `#DEVICE` 握手、有线优先和断线后回退局域网，并可通过串口更新额度、状态、网速与显示设置。
 - `0.4.5-sonic` 起，仅有周额度时隐藏不存在的 5 小时额度与重置提示，设备和 Windows 镜像保持一致；Windows 程序图标与项目图标统一。
-- 固件 `0.4.7-sonic` 支持 Wi-Fi 自动重连，可在设备网页设置重试间隔，手机连接配网热点期间暂停重试。
+- 固件 `0.4.7-sonic` 起支持 Wi-Fi 自动重连，可在设备网页设置重试间隔，手机连接配网热点期间暂停重试；`0.4.8-sonic` 新增「已启用总览（`summary`）」显示模式与 Gemini 额度解析，与原有模式并存。
 - 可切换额度重置倒计时或具体日期时间，设置重启保留，也可在 USB 直连时关闭设备 Wi-Fi。
-- 新增 Linux Bridge，支持 Docker 或原生部署、Codex / Claude 额度查询、Petdex 宠物上传、多设备配对与连接测试。
-- 新增 [Xiaomi Watch 5 手表端](watch-app/README.md) `0.2.0`：多地址随 Wi-Fi 网段自动选址，圆屏左宠物/右额度，首页显示 IP，支持手表联网搜索并更换宠物；Windows `0.4.6-sonic` 避免手表访问干扰实体屏幕配对。APK 已构建，0.2.0 真机验收待安装后进行。
-- Linux Bridge 可为每台小屏幕分别配置显示模式、常规/关闭/夜间亮度与定时开关屏；还可配置 Codex 每日定时消息、手动发送及最近结果记录。
+- 新增 Linux Bridge，支持 Docker 或原生部署、Codex / Claude / Gemini（Antigravity OAuth 登录与 Refresh Token 导入）额度查询、模块化概览与标签式数据源配置、Web 管理页登录密码保护（设备接口免验证）、Petdex 宠物上传、多设备配对与连接测试。
+- 新增 [Xiaomi Watch 5 手表端](watch-app/README.md) `0.3.0`：多地址随 Wi-Fi 网段自动选址，支持单源宠物、双栏与「已启用总览」模式，覆盖 Claude / Codex / Gemini 三家额度，支持手表联网搜索并更换宠物。
+- Linux Bridge 可为每台小屏幕分别配置显示模式（含 `summary` 已启用总览）、常规/关闭/夜间亮度与定时开关屏；还可配置 Codex 每日定时消息、手动发送及最近结果记录。
 - 保留上游 Mac 桥接及设备端宠物、音乐、网速等能力；部分功能需要局域网 HTTP 连接。
 
 ## 项目截图
@@ -47,6 +47,20 @@
 | <img src="docs/images/working.jpg" width="440" alt="AI Mac 小屏幕实际使用演示"> | <img src="docs/screenshots/windows-client-usb-priority.png" width="440" alt="Windows 客户端 USB 有线优先托盘菜单"> |
 
 Linux Bridge 的 Docker / 原生安装方式和网页控制台说明见 [Linux Bridge 使用文档](linux-app/README.md)。
+
+## 已启用总览模式（v0.4.8-sonic 新增）
+
+纯黑极简排版总览页，只展示已开启的数据源（支持 Claude / Codex / Gemini 1～3 家自适应布局），按 5 小时（如有）和周额度分别显示百分比、进度条与重置时间，不显示重复窗口，并与原有的单宠物、双栏、自动轮换模式并存。
+
+| ESP8266 小屏幕（240×240） | Xiaomi Watch 5 圆屏（0.3.0） | Windows 桌面接收端（0.4.8-sonic） |
+|---|---|---|
+| <img src="docs/screenshots/esp8266-summary-0.4.8.png" width="260" alt="ESP8266 小屏幕已启用总览模式"> | <img src="docs/screenshots/watch-summary-0.3.0.png" width="260" alt="Xiaomi Watch 5 已启用总览模式"> | <img src="docs/screenshots/receiver-summary-0.4.8.png" width="260" alt="Windows 桌面接收端已启用总览模式"> |
+
+切换方式：
+
+- **ESP8266 小屏幕**：在 Linux Bridge 控制台的设备显示模式中选择「已启用总览」，或在设备自身管理网页的「显示模式」下拉框中切换。
+- **Xiaomi Watch 5 手表端**：在表盘左右滑动即可在单源、双栏与「已启用总览」之间切换，也可在长按设置页中固定。
+- **Windows 桌面接收端**：打开设置窗口，在「视图」中选择「已启用总览」，并可按需切换已使用量或剩余量。
 
 ## 功能
 
@@ -77,11 +91,12 @@ Linux Bridge 的 Docker / 原生安装方式和网页控制台说明见 [Linux B
 
 ### 第 3 步 · 装桥接程序
 
-本次固件版本不重新打包桥接程序；Windows 桥接、接收端和手表 APK 继续使用 [v0.4.6-sonic](https://github.com/sonicmingit/esp8266-codex/releases/tag/v0.4.6-sonic) 的附件：
+`v0.4.8-sonic` 已同步发布新版固件、`AIClockWatch-0.3.0.apk` 和 `AIClockReceiver-0.4.8-sonic-Windows.exe`；Windows 托盘桥接程序继续使用 [v0.4.6-sonic](https://github.com/sonicmingit/esp8266-codex/releases/tag/v0.4.6-sonic) 的附件：
 
 - **macOS**：从 `mac-app/` 源码运行或构建桥接程序。
-- **Windows**：下载 `AIClockBridge-0.4.6-sonic-Windows-x64.exe`，双击即用；USB 连接 SD2 时自动使用有线数据通道，未插线时使用局域网。
-- **Linux**：按 [Linux Bridge 使用文档](linux-app/README.md) 使用 Docker 或原生方式部署；网页控制台可管理设备、查看额度和配置定时消息
+- **Windows**：桥接端下载 `AIClockBridge-0.4.6-sonic-Windows-x64.exe`（USB 连接 SD2 时自动使用有线数据通道，未插线时使用局域网）；桌面独立浮窗下载 `AIClockReceiver-0.4.8-sonic-Windows.exe`。
+- **Xiaomi Watch 5**：下载 `AIClockWatch-0.3.0.apk`，通过 ADB 安装到手表。
+- **Linux**：按 [Linux Bridge 使用文档](linux-app/README.md) 使用 Docker 或原生方式部署；网页控制台支持配置 `AICLOCK_WEB_PASSWORD` 登录密码、管理设备、查看 Claude / Codex / Gemini 额度和配置定时消息。
 
 Mac / Windows 桥接程序常驻菜单栏 / 托盘。Windows 会优先自动握手 USB 串口；未连接 USB 时，自动发现并配对同一局域网内的设备。Linux Bridge 通过网页控制台配对设备——到这里屏幕就活了。
 

@@ -255,7 +255,7 @@ public final class MainActivity extends Activity {
             }); form.addView(pets);
         }
         Button back = new Button(this); back.setText("返回"); back.setOnClickListener(v -> showFace()); form.addView(back);
-        form.addView(label("前台每 15 秒刷新。左右滑动切换模式，长按进入设置。\n\n局域网使用 HTTP；公网服务可填 HTTPS 地址。宠物由手表直接下载并保存在本地。\n\nAI 额度 0.2.0", 12));
+        form.addView(label("前台每 15 秒刷新。左右滑动切换模式，长按进入设置。\n\n局域网使用 HTTP；公网服务可填 HTTPS 地址。宠物由手表直接下载并保存在本地。\n\nAI 额度 0.3.0", 12));
         setContentView(scroll); scroll.setFocusableInTouchMode(true); scroll.requestFocus();
     }
     @Override public void onBackPressed() {

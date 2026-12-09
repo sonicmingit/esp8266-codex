@@ -32,7 +32,7 @@ if (!(Test-Path -LiteralPath $KeyStore)) {
     New-Item -ItemType Directory -Force -Path (Split-Path $KeyStore -Parent) | Out-Null
     Run "$Jdk/bin/keytool.exe" @('-genkeypair', '-keystore', $KeyStore, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-dname', 'CN=AIClock Watch Development', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000')
 }
-$apk = Join-Path $dist 'AIClockWatch-0.2.0.apk'
+$apk = Join-Path $dist 'AIClockWatch-0.3.0.apk'
 Run "$Jdk/bin/java.exe" @('-jar', "$BuildTools/lib/apksigner.jar", 'sign', '--ks', $KeyStore, '--ks-pass', 'pass:android', '--key-pass', 'pass:android', '--out', $apk, "$build/aligned.apk")
 Run "$Jdk/bin/java.exe" @('-jar', "$BuildTools/lib/apksigner.jar", 'verify', '--verbose', $apk)
 Run "$BuildTools/zipalign.exe" @('-c', '4', $apk)

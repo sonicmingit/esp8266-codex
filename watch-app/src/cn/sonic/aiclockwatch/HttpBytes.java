@@ -11,7 +11,7 @@ public final class HttpBytes {
         HttpURLConnection connection = (HttpURLConnection)new URL(url).openConnection(); active = connection;
         try {
             connection.setConnectTimeout(10000); connection.setReadTimeout(10000); connection.setInstanceFollowRedirects(false);
-            connection.setRequestProperty("User-Agent", "AIClockWatch/0.2.0");
+            connection.setRequestProperty("User-Agent", "AIClockWatch/0.3.0");
             if (connection.getResponseCode() != 200) throw new IOException("宠物服务 HTTP " + connection.getResponseCode());
             if (connection.getContentLengthLong() > limit) throw new IOException("宠物资源过大");
             long until = System.nanoTime() + 30_000_000_000L;

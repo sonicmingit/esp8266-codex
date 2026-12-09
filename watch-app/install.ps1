@@ -2,9 +2,9 @@
 param(
     [Parameter(Mandatory = $true)][string]$Serial,
     [string]$Bridge,
-    [ValidateSet('auto', 'codex', 'claude', 'dual')][string]$Mode = 'auto',
+    [ValidateSet('auto', 'codex', 'claude', 'dual', 'summary')][string]$Mode = 'auto',
     [string]$Adb = 'adb',
-    [string]$Apk = (Join-Path $PSScriptRoot '../dist/AIClockWatch-0.2.0.apk')
+    [string]$Apk = (Join-Path $PSScriptRoot '../dist/AIClockWatch-0.3.0.apk')
 )
 $ErrorActionPreference = 'Stop'
 if (!(Test-Path -LiteralPath $Apk -PathType Leaf)) { throw 'Build the APK first with ./build.ps1' }

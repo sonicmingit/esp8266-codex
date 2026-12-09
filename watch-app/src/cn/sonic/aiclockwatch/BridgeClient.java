@@ -38,7 +38,7 @@ public final class BridgeClient {
             active.setConnectTimeout(5000); active.setReadTimeout(5000);
             active.setInstanceFollowRedirects(false); active.setUseCaches(false);
             active.setRequestProperty("Accept", "application/json");
-            active.setRequestProperty("User-Agent", "AIClockWatch/0.2.0");
+            active.setRequestProperty("User-Agent", "AIClockWatch/0.3.0");
             if (active.getResponseCode() != 200) throw new IOException("HTTP " + active.getResponseCode());
             try (InputStream in = active.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[2048]; int n;
