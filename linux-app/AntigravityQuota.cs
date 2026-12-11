@@ -95,15 +95,15 @@ public static class AntigravityQuota
         var now = clock.GetUtcNow();
         var nowSec = now.ToUnixTimeSeconds();
         var active = snapshot.Quotas
-            .Where(kv => kv.Value is not null && !kv.Value.Disabled && kv.Value.UsedPercent is not null)
+            .Where(kv => (string.Equals(kv.Key, "gemini-5h", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(kv.Key, "gemini-weekly", StringComparison.OrdinalIgnoreCase))
+                && kv.Value is not null && !kv.Value.Disabled && kv.Value.UsedPercent is not null)
             .Select(kv =>
             {
                 var used = Math.Clamp(kv.Value.UsedPercent!.Value, 0, 100);
                 var resetAt = kv.Value.ResetAt is { } dt && dt.ToUnixTimeSeconds() > 86400 ? dt.ToUnixTimeSeconds() : (long?)null;
                 var resetMin = resetAt is { } at ? (int?)Math.Max(0, (at - nowSec) / 60) : null;
-                var id = kv.Key.ToLowerInvariant();
-                var isShort = id.Contains("5h") || id.Contains("five_hour") || id.Contains("short")
-                    || (resetMin is { } m && m > 0 && m <= 12 * 60);
+                var isShort = string.Equals(kv.Key, "gemini-5h", StringComparison.OrdinalIgnoreCase);
                 return (Id: kv.Key, Used: used, ResetAt: resetAt, ResetMin: resetMin, IsShort: isShort);
             })
             .ToList();

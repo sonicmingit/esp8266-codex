@@ -112,6 +112,25 @@ async Task ExpectError(Func<Task> run, string part)
 }
 void Add(string name, Func<Task> run) => tests.Add((name, run));
 
+Add("Gemini device quotas use named buckets", () =>
+{
+    var now = DateTimeOffset.UtcNow;
+    var shortReset = now.AddHours(3);
+    var weekReset = now.AddHours(4);
+    var snapshot = new AntigravityQuota.Snapshot(null, now, new()
+    {
+        ["gemini-5h"] = new(0.893, null, shortReset, false),
+        ["gemini-weekly"] = new(0.104, null, weekReset, false),
+        ["other-5h"] = new(0.01, null, now.AddHours(1), false)
+    });
+    using var json = JsonDocument.Parse(JsonSerializer.Serialize(AntigravityQuota.ToFirmwarePayload(true, snapshot, TimeProvider.System)));
+    var payload = json.RootElement;
+    Check(payload.GetProperty("primary_pct").GetDouble() == 10.7 && payload.GetProperty("weekly_pct").GetDouble() == 89.6, "Wrong Gemini buckets");
+    Check(payload.GetProperty("primary_reset_at").GetInt64() == shortReset.ToUnixTimeSeconds()
+        && payload.GetProperty("weekly_reset_at").GetInt64() == weekReset.ToUnixTimeSeconds(), "Wrong Gemini reset times");
+    return Task.CompletedTask;
+});
+
 Add("Codex weekly-only window and null secondary", () =>
 {
     using var json = JsonDocument.Parse(weeklyJson); var (p, w) = QuotaParser.Codex(json.RootElement);
